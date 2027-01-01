@@ -86,7 +86,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   treatment_order_randomized: {
-    cue: "Randomize treatment/processing order",
+    cue: "Processing order: randomize run sequence across groups per batch",
     mode: "planned-safeguard",
   },
   operator_blinded: {
@@ -124,11 +124,11 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "record-requirement-only",
   },
   replicates_type_distinguished: {
-    cue: "Distinguish technical vs biological replicates",
+    cue: "Replicates: analyze independent units; average technical sub-reads",
     mode: "planned-safeguard",
   },
   attrition_margin_included: {
-    cue: "Attrition allowance: reserve planned dropout margin within target N",
+    cue: "Attrition margin: add 10% upfront reserve to preserve target N",
     mode: "planned-safeguard",
   },
   statistical_power_adequacy: {
@@ -138,11 +138,11 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
 
   // Controls & reagents
   negative_control_present: {
-    cue: "Include explicit negative control",
+    cue: "Negative control: include untreated/blank reference baseline group",
     mode: "planned-safeguard",
   },
   positive_control_present: {
-    cue: "Include explicit positive control condition",
+    cue: "Positive control: include known-response reference standard group",
     mode: "planned-safeguard",
   },
   vehicle_control_matched: {
@@ -180,7 +180,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   pipetting_order_varied: {
-    cue: "Vary/randomize pipetting order across groups",
+    cue: "Handling order: alternate dispensing/measurement order across arms",
     mode: "planned-safeguard",
   },
   stopping_rule_prespecified: {
@@ -218,7 +218,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   replicate_nesting_respected: {
-    cue: "Respect replicate nesting by plate/batch",
+    cue: "Nesting: model plate/batch random block; unit is independent sample",
     mode: "planned-safeguard",
   },
   reproducibility_readiness_score: {

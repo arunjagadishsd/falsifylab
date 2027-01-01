@@ -147,7 +147,15 @@ export async function runHardening(
       const failingGateIds = audit?.gates.filter((gate) => gate.applicable !== false && !gate.passed).map((gate) => gate.gateId) ?? [];
       const protectedGateIds = audit?.gates.filter((gate) => gate.applicable !== false && gate.passed).map((gate) => gate.gateId) ?? [];
       const absentStages = stages.filter((stage) => !request.protocolSteps.some((step) => step.stage === stage && step.hardenedText.trim()));
-      const feedback = [repairFeedback, absentStages.length ? `The protocol has no text for these stages: ${absentStages.join(", ")}.` : undefined]
+      const budgetNote =
+        infeasiblePowerCeiling !== null
+          ? `HARD BUDGET CAP: simulationSpec.replicatesPerGroup MUST NOT exceed ${maxN}; never propose n > ${maxN}.`
+          : undefined;
+      const feedback = [
+        repairFeedback,
+        budgetNote,
+        absentStages.length ? `The protocol has no text for these stages: ${absentStages.join(", ")}.` : undefined,
+      ]
         .filter(Boolean).join(" ").slice(0, 600);
       const repair = await dependencies.propose({
         ...request,

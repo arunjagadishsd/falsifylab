@@ -636,6 +636,12 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
           />
           <span className="budget-unit">n/group</span>
         </label>
+        {hardening.maxSampleBudget < 96 && simulation && simulation.power < HARDENING_TARGETS.power ? (
+          <p className="quiet-copy">
+            Budget cap active (n ≤ {hardening.maxSampleBudget}/group): if 80% power is unreachable
+            within this cap, the loop stops once Type-I and integrity targets pass.
+          </p>
+        ) : null}
         <div className="hardening-status">
           <span className={`status-line status-${hardening.status}`}>
             <ShieldCheck size={13} aria-hidden="true" />

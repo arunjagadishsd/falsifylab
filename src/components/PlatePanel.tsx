@@ -148,9 +148,21 @@ export default function PlatePanel({ model }: { model: WorkbenchModel }) {
               Recomputing
             </span>
           ) : null}
-          <span className="chip chip-quiet">8 × 12 · 96 wells</span>
+          <span className="chip chip-quiet">
+            {simulation && simulation.plateCount > 1
+              ? `Plate 1 of ${simulation.plateCount} · 8 × 12`
+              : "8 × 12 · 96 wells"}
+          </span>
         </span>
       </div>
+
+      {simulation && simulation.plateCount > 1 ? (
+        <p className="quiet-copy">
+          Showing plate 1 of {simulation.plateCount} · Total simulated across all{" "}
+          {simulation.plateCount} plates: {model.params.replicatesPerGroup} treatment +{" "}
+          {model.params.replicatesPerGroup} control ({model.params.replicatesPerGroup * 2} units).
+        </p>
+      ) : null}
 
       <div className="plate-frame">
         <div className="plate-frame-label" aria-hidden="true">

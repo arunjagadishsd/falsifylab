@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
 import { gateIds, type AuditRequest, type AuditResult } from "../contracts";
 import { presets } from "../presets";
 import {
@@ -6,6 +8,7 @@ import {
   NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS,
   reconcileAuditGates,
 } from "./reconcile-gates";
+import { gateHardeningBriefs } from "./protocol";
 
 function emptyAudit(): AuditResult {
   return {
@@ -368,5 +371,129 @@ describe("reconcileAuditGates", () => {
     for (const bioGate of NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS) {
       expect(reconciled.gates.find((g) => g.gateId === bioGate)?.applicable).toBe(false);
     }
+  });
+
+  it("self-consistency contract: every planned-safeguard prompt cue passes reconcileAuditGates", () => {
+    const failures: string[] = [];
+    for (const brief of Object.values(gateHardeningBriefs)) {
+      if (brief.mode !== "planned-safeguard") continue;
+      // Skip holistic score rubrics evaluated by the model rather than noul evidence rules
+      if (brief.id.endsWith("_score")) continue;
+      const req: AuditRequest = {
+        presetId: "cell-viability",
+        params: {
+          ...presets[0].params,
+          replicatesPerGroup: 24,
+          randomizedLayout: true,
+          blockedByBatch: true,
+          excludeEdgeWells: true,
+          alphaThreshold: 0.01,
+          multipleTestingCorrection: "bh-fdr",
+        },
+        protocolSteps: [
+          {
+            stepId: "s1",
+            stage: brief.stage,
+            action: "modify",
+            hardenedText: brief.cue,
+            mitigatesGateIds: [brief.id],
+          },
+        ],
+      };
+      const reconciled = reconcileAuditGates(emptyAudit(), req);
+      const gate = reconciled.gates.find((g) => g.gateId === brief.id);
+      if (!gate?.passed) {
+        failures.push(`${brief.id}: cue="${brief.cue}" -> evidence="${gate?.evidence}"`);
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("passes slash-joined order safeguards, single two-group comparisons, and credits corroborated model passes", () => {
+    const modelPassAudit: AuditResult = {
+      passRate: 1,
+      gates: gateIds.map((gateId) => ({
+        gateId,
+        passed: true,
+        value: 0.92,
+        confidence: 0.9,
+        evidence: null,
+      })),
+    };
+    const glassReq: AuditRequest = {
+      presetId: "custom",
+      params: {
+        ...presets[0].params,
+        replicatesPerGroup: 25,
+        alphaThreshold: 0.01,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: true,
+        multipleTestingCorrection: "none",
+      },
+      protocolSteps: [
+        {
+          stepId: "g1",
+          stage: "treatment",
+          action: "modify",
+          hardenedText:
+            "Randomize treatment/processing order; Vary/randomize pipetting order across groups.",
+          mitigatesGateIds: [],
+        },
+        {
+          stepId: "g2",
+          stage: "analysis",
+          action: "modify",
+          hardenedText: "One primary outcome and one two-group comparison at alpha 0.01.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+
+    const reconciled = reconcileAuditGates(modelPassAudit, glassReq);
+    const byId = new Map(reconciled.gates.map((gate) => [gate.gateId, gate]));
+    expect(byId.get("treatment_order_randomized")?.passed).toBe(true);
+    expect(byId.get("treatment_order_randomized")?.source).toBe("model");
+    expect(byId.get("pipetting_order_varied")?.passed).toBe(true);
+    expect(byId.get("pipetting_order_varied")?.source).toBe("model");
+    expect(byId.get("multiple_testing_corrected")?.passed).toBe(true);
+    expect(byId.get("multiple_testing_corrected")?.source).toBe("model");
+  });
+
+  it("rejects bare negative/positive control imperatives while passing concrete reference definitions", () => {
+    const bareControls: AuditRequest = {
+      presetId: "custom",
+      params: presets[0].params,
+      protocolSteps: [
+        {
+          stepId: "c1",
+          stage: "prep",
+          action: "modify",
+          hardenedText: "Include explicit negative control. Include explicit positive control condition.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+    const bareResult = reconcileAuditGates(emptyAudit(), bareControls);
+    expect(bareResult.gates.find((g) => g.gateId === "negative_control_present")?.passed).toBe(false);
+    expect(bareResult.gates.find((g) => g.gateId === "positive_control_present")?.passed).toBe(false);
+
+    const concreteControls: AuditRequest = {
+      presetId: "custom",
+      params: presets[0].params,
+      protocolSteps: [
+        {
+          stepId: "c1",
+          stage: "prep",
+          action: "modify",
+          hardenedText:
+            "Negative control: include untreated/blank reference baseline group. Positive control: include known-response reference standard group.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+    const concreteResult = reconcileAuditGates(emptyAudit(), concreteControls);
+    expect(concreteResult.gates.find((g) => g.gateId === "negative_control_present")?.passed).toBe(true);
+    expect(concreteResult.gates.find((g) => g.gateId === "positive_control_present")?.passed).toBe(true);
   });
 });
