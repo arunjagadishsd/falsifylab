@@ -623,6 +623,129 @@ describe("harden-protocol route", () => {
     expect(options.signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("sends a simplified provider schema without layout or excessive bound constraints", async () => {
+    queuedInteraction(interactionTurn());
+
+    const response = await hardenPost(makeRequest("/api/harden-protocol", hardenBody()));
+    expect(response.status).toBe(200);
+
+    const schema = interactionCalls()[0][0].response_format.schema as {
+      type?: string;
+      additionalProperties?: boolean;
+      required?: string[];
+      properties?: Record<
+        string,
+        {
+          type?: string;
+          enum?: unknown[];
+          additionalProperties?: boolean;
+          required?: string[];
+          properties?: Record<string, Record<string, unknown>>;
+          items?: {
+            type?: string;
+            additionalProperties?: boolean;
+            required?: string[];
+            properties?: Record<string, Record<string, unknown>>;
+          };
+        }
+      >;
+    };
+    const serialized = JSON.stringify(schema);
+    for (const forbidden of [
+      '"plateLayout"',
+      '"assignments"',
+      '"minimum"',
+      '"maximum"',
+      '"exclusiveMinimum"',
+      '"exclusiveMaximum"',
+      '"minItems"',
+      '"maxItems"',
+      '"minLength"',
+      '"maxLength"',
+      '"minProperties"',
+      '"maxProperties"',
+      '"pattern"',
+      '"const"',
+      '"oneOf"',
+      '"anyOf"',
+    ]) {
+      expect(serialized).not.toContain(forbidden);
+    }
+
+    expect(schema.type).toBe("object");
+    expect(schema.additionalProperties).toBe(false);
+    expect(Object.keys(schema.properties ?? {})).toEqual([
+      "summary",
+      "turnRationale",
+      "simulationSpec",
+      "protocolSteps",
+      "residualRisks",
+    ]);
+
+    const simulationSpec = schema.properties?.simulationSpec;
+    expect(simulationSpec?.additionalProperties).toBe(false);
+    expect(Object.keys(simulationSpec?.properties ?? {})).toEqual([
+      "replicatesPerGroup",
+      "assumedEffectSize",
+      "edgeEffectDriftPct",
+      "pipettingVariancePct",
+      "randomizedLayout",
+      "blockedByBatch",
+      "excludeEdgeWells",
+      "alphaThreshold",
+      "multipleTestingCorrection",
+    ]);
+    expect(simulationSpec?.required).toEqual([
+      "replicatesPerGroup",
+      "assumedEffectSize",
+      "edgeEffectDriftPct",
+      "pipettingVariancePct",
+      "randomizedLayout",
+      "blockedByBatch",
+      "excludeEdgeWells",
+      "alphaThreshold",
+      "multipleTestingCorrection",
+    ]);
+    expect(simulationSpec?.properties?.replicatesPerGroup).toEqual({ type: "integer" });
+    expect(simulationSpec?.properties?.assumedEffectSize).toEqual({ type: "number" });
+    expect(simulationSpec?.properties?.randomizedLayout).toEqual({ type: "boolean" });
+    expect(simulationSpec?.properties?.multipleTestingCorrection).toEqual({
+      type: "string",
+      enum: ["none", "bonferroni", "bh-fdr"],
+    });
+
+    const stepItems = schema.properties?.protocolSteps?.items;
+    expect(stepItems?.additionalProperties).toBe(false);
+    expect(Object.keys(stepItems?.properties ?? {})).toEqual([
+      "stepId",
+      "stage",
+      "action",
+      "originalText",
+      "hardenedText",
+      "mitigatesGateIds",
+    ]);
+    expect(stepItems?.required).toEqual([
+      "stepId",
+      "stage",
+      "action",
+      "hardenedText",
+      "mitigatesGateIds",
+    ]);
+    expect(stepItems?.properties?.stage).toEqual({ type: "string", enum: [...stages] });
+    expect(stepItems?.properties?.action).toEqual({
+      type: "string",
+      enum: ["keep", "modify", "insert"],
+    });
+    expect(stepItems?.properties?.mitigatesGateIds).toEqual({
+      type: "array",
+      items: { type: "string" },
+    });
+    expect(schema.properties?.residualRisks).toEqual({
+      type: "array",
+      items: { type: "string" },
+    });
+  });
+
   it("clamps model-generated simulation parameters through the shared schema", async () => {
     const unsafeSpec: SimulationParams = {
       replicatesPerGroup: 500,

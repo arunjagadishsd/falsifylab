@@ -25,8 +25,10 @@ export type ReasoningJob =
 type JsonSchema = Record<string, unknown>;
 
 /**
- * Strict JSON Schema matching hardenedProtocolResponseSchema. Length limits
- * ignored by the API are still enforced by Zod after the response arrives.
+ * Provider-facing JSON Schema kept lightweight for served structured output:
+ * no optional 96-well layout and no numeric/array cardinality constraints that
+ * expand into excessive serving states. Application-level strict Zod validation,
+ * bounds clamping, and step/plate constraints remain enforced after the reply.
  */
 export const hardenedProtocolJsonSchema: JsonSchema = {
   type: "object",
@@ -50,42 +52,22 @@ export const hardenedProtocolJsonSchema: JsonSchema = {
         "multipleTestingCorrection",
       ],
       properties: {
-        replicatesPerGroup: { type: "integer", minimum: 2, maximum: 96 },
-        assumedEffectSize: { type: "number", minimum: 0.1, maximum: 3 },
-        edgeEffectDriftPct: { type: "number", minimum: 0, maximum: 60 },
-        pipettingVariancePct: { type: "number", minimum: 0, maximum: 50 },
+        replicatesPerGroup: { type: "integer" },
+        assumedEffectSize: { type: "number" },
+        edgeEffectDriftPct: { type: "number" },
+        pipettingVariancePct: { type: "number" },
         randomizedLayout: { type: "boolean" },
         blockedByBatch: { type: "boolean" },
         excludeEdgeWells: { type: "boolean" },
-        alphaThreshold: { type: "number", minimum: 0.001, maximum: 0.1 },
+        alphaThreshold: { type: "number" },
         multipleTestingCorrection: {
           type: "string",
           enum: ["none", "bonferroni", "bh-fdr"],
         },
       },
     },
-    plateLayout: {
-      type: "object",
-      additionalProperties: false,
-      required: ["rows", "cols", "assignments"],
-      properties: {
-        rows: { type: "integer", enum: [8] },
-        cols: { type: "integer", enum: [12] },
-        assignments: {
-          type: "array",
-          minItems: 96,
-          maxItems: 96,
-          items: {
-            type: "string",
-            enum: ["control", "treatment", "positive_ctrl", "blank", "excluded_edge"],
-          },
-        },
-      },
-    },
     protocolSteps: {
       type: "array",
-      minItems: 1,
-      maxItems: 20,
       items: {
         type: "object",
         additionalProperties: false,
@@ -102,7 +84,6 @@ export const hardenedProtocolJsonSchema: JsonSchema = {
     },
     residualRisks: {
       type: "array",
-      maxItems: 12,
       items: { type: "string" },
     },
   },
