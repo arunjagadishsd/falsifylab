@@ -1,0 +1,38 @@
+import type { AuditRequest, AuditResult, SimulationResult, Telemetry } from "./contracts";
+import { hardeningThresholds, meetsThresholds, type HardeningHistory } from "./protocol-loop";
+
+interface CertificateEvidence {
+  request: AuditRequest;
+  result: SimulationResult;
+  audit: AuditResult | null;
+  auditTelemetry: Telemetry | null;
+  compileTelemetry: Telemetry | null;
+  history: HardeningHistory | null;
+}
+
+export function makeCertificate(evidence: CertificateEvidence) {
+  return {
+    format: "falsifylab-verification-certificate",
+    version: 1,
+    issuedAt: new Date().toISOString(),
+    scope: "Scenario-specific Monte Carlo estimates and, when available, AI judgments about documented methodology. Experimental validity requires empirical evidence.",
+    criteria: hardeningThresholds,
+    outcome: evidence.audit
+      ? meetsThresholds(evidence.result, evidence.audit) ? "modeled-thresholds-met" : "modeled-thresholds-unmet"
+      : "simulation-only",
+    ...evidence,
+  };
+}
+
+export function downloadCertificate(evidence: CertificateEvidence) {
+  const certificate = makeCertificate(evidence);
+  const url = URL.createObjectURL(new Blob([JSON.stringify(certificate, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `falsifylab-${evidence.request.presetId}-certificate.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return link.download;
+}

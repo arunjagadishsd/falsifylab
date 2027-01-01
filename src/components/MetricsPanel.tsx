@@ -6,18 +6,20 @@ import {
   formatMonteCarloCi,
   formatPercent,
   formatStandardError,
+  monteCarloInterval,
+  type MonteCarloInterval,
 } from "./workbench-format";
 
 interface MeterProps {
   value: number | null;
-  standardError: number | null;
+  interval: MonteCarloInterval | null;
   max: number;
   target: number;
   tone: "ok" | "bad" | "idle";
   ariaLabel: string;
 }
 
-function Meter({ value, standardError, max, target, tone, ariaLabel }: MeterProps) {
+function Meter({ value, interval, max, target, tone, ariaLabel }: MeterProps) {
   if (value === null) {
     return (
       <div className="meter meter-idle" role="img" aria-label={ariaLabel}>
@@ -27,10 +29,9 @@ function Meter({ value, standardError, max, target, tone, ariaLabel }: MeterProp
     );
   }
   const clamped = Math.min(1, Math.max(0, value / max));
-  const ciLow = standardError === null ? value : Math.max(0, value - 1.96 * standardError);
-  const ciHigh = standardError === null ? value : Math.min(max, value + 1.96 * standardError);
-  const ciLeft = Math.min(1, Math.max(0, ciLow / max)) * 100;
-  const ciWidth = Math.max(0.8, ((ciHigh - ciLow) / max) * 100);
+  const [ciLow, ciHigh] = interval ?? [value, value];
+  const ciLeft = Math.min(1, ciLow / max) * 100;
+  const ciWidth = Math.min(1, ciHigh / max) * 100 - ciLeft;
   const style = { "--meter-fill": `${clamped * 100}%` } as CSSProperties;
 
   return (
@@ -53,6 +54,10 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
   const { simulation, simulationStatus, params } = model;
   const loading = simulationStatus === "loading";
   const error = simulationStatus === "error";
+  const powerInterval = simulation ? monteCarloInterval(simulation.power, simulation.trials) : null;
+  const type1Interval = simulation ? monteCarloInterval(simulation.type1Error, simulation.trials) : null;
+  const powerCi = powerInterval && formatMonteCarloCi(powerInterval);
+  const type1Ci = type1Interval && formatMonteCarloCi(type1Interval);
 
   const powerTone =
     simulation === null ? "idle" : simulation.power >= HARDENING_TARGETS.power ? "ok" : "bad";
@@ -91,7 +96,7 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
               <>
                 MC 95% CI{" "}
                 <strong>
-                  {formatMonteCarloCi(simulation.power, simulation.powerStandardError)}
+                  {powerCi}
                 </strong>{" "}
                 · SE <strong>{formatStandardError(simulation.powerStandardError)}</strong>
               </>
@@ -102,21 +107,20 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
 
           <Meter
             value={simulation ? simulation.power : null}
-            standardError={simulation ? simulation.powerStandardError : null}
+            interval={powerInterval}
             max={1}
             target={HARDENING_TARGETS.power}
             tone={powerTone}
             ariaLabel={
               simulation
-                ? `Statistical power ${formatPercent(simulation.power)} with 95 percent Monte Carlo interval ${formatMonteCarloCi(simulation.power, simulation.powerStandardError)}; target ${formatPercent(HARDENING_TARGETS.power, 0)}`
+                ? `Statistical power ${formatPercent(simulation.power)} with 95 percent Monte Carlo interval ${powerCi}, target ${formatPercent(HARDENING_TARGETS.power, 0)}`
                 : "Statistical power not yet simulated"
             }
           />
 
           <p className="metric-copy">
-            Share of {simulation ? simulation.trials.toLocaleString("en-US") : "10,000"} seeded
-            experiments that detect a true effect of d = {params.assumedEffectSize.toFixed(2)} at α ={" "}
-            {params.alphaThreshold.toFixed(3)}.
+            Two-sided rejections when d = {params.assumedEffectSize.toFixed(2)} at α ={" "}
+            {params.alphaThreshold.toFixed(3)}. Confounding can raise both rates.
           </p>
         </article>
 
@@ -151,7 +155,7 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
               <>
                 MC 95% CI{" "}
                 <strong>
-                  {formatMonteCarloCi(simulation.type1Error, simulation.type1StandardError, 2)}
+                  {type1Ci}
                 </strong>{" "}
                 · SE <strong>{formatStandardError(simulation.type1StandardError)}</strong>
               </>
@@ -162,13 +166,13 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
 
           <Meter
             value={simulation ? simulation.type1Error : null}
-            standardError={simulation ? simulation.type1StandardError : null}
+            interval={type1Interval}
             max={0.15}
             target={HARDENING_TARGETS.type1Error}
             tone={type1Tone}
             ariaLabel={
               simulation
-                ? `Type I error rate ${formatPercent(simulation.type1Error, 2)} with 95 percent Monte Carlo interval ${formatMonteCarloCi(simulation.type1Error, simulation.type1StandardError, 2)}; ceiling ${formatPercent(HARDENING_TARGETS.type1Error, 2)}`
+                ? `Type I error rate ${formatPercent(simulation.type1Error, 2)} with 95 percent Monte Carlo interval ${type1Ci}, ceiling ${formatPercent(HARDENING_TARGETS.type1Error, 2)}`
                 : "Type I error rate not yet simulated"
             }
           />
@@ -186,7 +190,7 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
           Deterministic engine · 10,000 trials · {simulation ? `seed ${simulation.seed}` : "seed —"}
         </span>
         <span className="metrics-meta-item">
-          Uncertainty = Monte Carlo standard error, normal 95% interval
+          Sampling uncertainty · 95% Wilson interval
         </span>
         {loading ? (
           <span className="chip chip-warn">

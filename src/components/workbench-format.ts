@@ -22,12 +22,19 @@ export function formatStandardError(value: number): string {
   return `${(value * 100).toFixed(2)} pp`;
 }
 
-/** Normal-approximation 95% Monte Carlo interval for a proportion estimate. */
-export function formatMonteCarloCi(estimate: number, standardError: number, digits = 1): string {
-  const half = 1.96 * standardError;
-  const low = Math.max(0, estimate - half);
-  const high = Math.min(1, estimate + half);
-  return `${(low * 100).toFixed(digits)}–${(high * 100).toFixed(digits)}%`;
+export type MonteCarloInterval = readonly [low: number, high: number];
+
+/** Wilson score interval for the rejection proportion from a fixed scenario. */
+export function monteCarloInterval(estimate: number, trials: number): MonteCarloInterval {
+  const z = 1.96;
+  const adjustment = z ** 2 / trials;
+  const center = (estimate + adjustment / 2) / (1 + adjustment);
+  const half = z * Math.sqrt((estimate * (1 - estimate) + adjustment / 4) / trials) / (1 + adjustment);
+  return [Math.max(0, center - half), Math.min(1, center + half)];
+}
+
+export function formatMonteCarloCi([low, high]: MonteCarloInterval): string {
+  return `${(low * 100).toFixed(2)}–${(high * 100).toFixed(2)}%`;
 }
 
 function pad2(value: number): string {

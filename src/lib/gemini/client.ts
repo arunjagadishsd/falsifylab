@@ -1,3 +1,4 @@
+import "server-only";
 import { GoogleGenAI } from "@google/genai";
 import { GEMINI_API_VERSION, SDK_REQUEST_TIMEOUT_MS } from "./config";
 import { ApiFailure } from "./errors";

@@ -30,7 +30,8 @@ export const REASONING_TIERS: readonly ReasoningTier[] = [
 export const SDK_REQUEST_TIMEOUT_MS = 30_000;
 export const DECISION_CALL_TIMEOUT_MS = 10_000;
 export const INTERACTION_CALL_TIMEOUT_MS = 25_000;
-export const MAX_OUTPUT_TOKENS = 4096;
+export const GEMINI_OUTPUT_BUDGET = 12288;
+export const GEMMA_OUTPUT_BUDGET = 4096;
 
 export const MAX_BODY_BYTES = 512 * 1024;
 export const MAX_AUDIT_INPUT_BYTES = 800;

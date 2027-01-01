@@ -4,7 +4,8 @@ import {
   CASCADE_DEADLINE_MS,
   INTERACTION_CALL_TIMEOUT_MS,
   MAX_OVERLOAD_RETRIES,
-  MAX_OUTPUT_TOKENS,
+  GEMINI_OUTPUT_BUDGET,
+  GEMMA_OUTPUT_BUDGET,
   REASONING_SYSTEM_INSTRUCTION,
   REASONING_TIERS,
   type ReasoningTier,
@@ -53,7 +54,8 @@ function buildInteractionParams(
   continuationId: string | null,
 ) {
   const generationConfig: { max_output_tokens: number; thinking_level?: "high" } = {
-    max_output_tokens: MAX_OUTPUT_TOKENS,
+    // Interactions counts thought and visible output together against this budget.
+    max_output_tokens: tier.hostedGemma ? GEMMA_OUTPUT_BUDGET : GEMINI_OUTPUT_BUDGET,
   };
   if (!tier.hostedGemma) generationConfig.thinking_level = "high";
 

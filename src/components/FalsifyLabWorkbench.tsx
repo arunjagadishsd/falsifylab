@@ -58,20 +58,25 @@ export default function FalsifyLabWorkbench({ model }: { model: WorkbenchModel }
         <section className="hero" aria-labelledby="hero-title">
           <div className="hero-lead">
             <p className="hero-kicker">
-              <span>Zero login</span>
               <span>Seeded 10,000-trial Monte Carlo</span>
               <span>35 integrity gates</span>
-              <span>Closed-loop hardening</span>
             </p>
             <h1 id="hero-title" className="hero-title">
               Falsify the protocol <em>before</em> the experiment fails.
             </h1>
           </div>
-          <p className="hero-lede">
-            Pick a flawed preclinical protocol, drag the stress controls, and watch plate-level drift
-            and statistical power respond in the browser. Then auto-harden it with re-simulated,
-            re-audited proposals — at most three turns, never unverified claims.
-          </p>
+          <div className="hero-lede">
+            <p>Change the plate design and watch Power and false positives respond. Auto-Harden compares up to three revisions.</p>
+            <button
+              type="button"
+              className="primary-button primary-button-compact hero-action"
+              disabled={!model.hardening.canStart || model.designLocked}
+              title={model.hardening.disabledReason ?? undefined}
+              onClick={() => void model.actions.startHardening()}
+            >
+              {model.hardening.status === "running" ? "Hardening in progress" : "Start hardening"}
+            </button>
+          </div>
         </section>
 
         <PresetNav model={model} />
@@ -84,8 +89,8 @@ export default function FalsifyLabWorkbench({ model }: { model: WorkbenchModel }
           </div>
 
           <div className="col col-center">
-            <PlatePanel model={model} />
             <MetricsPanel model={model} />
+            <PlatePanel model={model} />
             <HardeningPanel model={model} />
           </div>
 
@@ -109,7 +114,7 @@ export default function FalsifyLabWorkbench({ model }: { model: WorkbenchModel }
 
         <footer className="app-footer">
           <span>
-            FalsifyLab is a preclinical methodology stress test, not medical or clinical advice.
+            FalsifyLab evaluates preclinical methodology.
           </span>
           <span>
             Engine results are deterministic for the recorded seed and spec. Model proposals are

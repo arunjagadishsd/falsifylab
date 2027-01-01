@@ -22,6 +22,8 @@ const sdk = vi.hoisted(() => ({
   constructorSpy: vi.fn(),
 }));
 
+vi.mock("server-only", () => ({}));
+
 vi.mock("@google/genai", () => {
   class GoogleGenAI {
     decisions = { create: sdk.decisionCreate };
