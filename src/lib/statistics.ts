@@ -229,56 +229,39 @@ export function studentTCritical(alpha: number, df: number): number {
   return t;
 }
 
-export interface WelchMomentsInput {
-  meanA: number;
+export interface WelchCoreInput {
   varianceA: number;
   nA: number;
-  meanB: number;
   varianceB: number;
   nB: number;
   alpha: number;
 }
 
-export interface WelchTestResult {
-  t: number;
+export interface WelchCore {
+  standardError: number;
   df: number;
   criticalValue: number;
-  pValue: number;
-  significant: boolean;
 }
 
-/** Two-sided Welch t test from sufficient group moments (unbiased variances). */
-export function welchTestFromMoments(input: WelchMomentsInput): WelchTestResult {
-  const { meanA, varianceA, nA, meanB, varianceB, nB, alpha } = input;
+/**
+ * Two-sided Welch unequal-variance test core from group moments (unbiased
+ * variances): pooled standard error, Welch-Satterthwaite df, and Student-t
+ * critical value. Used directly by the Monte Carlo engine for each trial.
+ */
+export function welchTestCore(input: WelchCoreInput): WelchCore {
+  const { varianceA, nA, varianceB, nB, alpha } = input;
   if (nA < 2 || nB < 2) {
     throw new Error("Welch test requires at least two observations per group");
   }
   const termA = varianceA / nA;
   const termB = varianceB / nB;
-  const se = Math.sqrt(termA + termB);
+  const totalTerm = termA + termB;
+  const standardError = Math.sqrt(totalTerm);
+  const denominator = (termA ** 2) / (nA - 1) + (termB ** 2) / (nB - 1);
   const df =
-    (termA + termB) ** 2 /
-    ((termA ** 2) / (nA - 1) + (termB ** 2) / (nB - 1));
-
-  if (!(se > 0)) {
-    const t = meanA === meanB ? 0 : meanA > meanB ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
-    const criticalValue = studentTCritical(alpha, df);
-    return {
-      t,
-      df,
-      criticalValue,
-      pValue: t === 0 ? 1 : 0,
-      significant: Math.abs(t) > criticalValue,
-    };
-  }
-
-  const t = (meanA - meanB) / se;
+    denominator > 0 && totalTerm > 0
+      ? totalTerm ** 2 / denominator
+      : nA + nB - 2;
   const criticalValue = studentTCritical(alpha, df);
-  return {
-    t,
-    df,
-    criticalValue,
-    pValue: studentTTwoSidedPValue(t, df),
-    significant: Math.abs(t) > criticalValue,
-  };
+  return { standardError, df, criticalValue };
 }

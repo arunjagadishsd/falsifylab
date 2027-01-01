@@ -1,6 +1,6 @@
-import { parameterBounds, presetIds } from "./contracts";
+import { parameterBounds, presetIds, simulationParamsSchema } from "./contracts";
 import type { ExperimentId, SimulationParams, SimulationResult, Well } from "./contracts";
-import { studentTCritical } from "./statistics";
+import { welchTestCore } from "./statistics";
 
 /**
  * FalsifyLab deterministic Monte Carlo engine.
@@ -101,11 +101,17 @@ const CANONICAL_VERSION = "falsifylab-mc-v1";
 const DEFAULT_CORRECTION: SimulationParams["multipleTestingCorrection"] = "none";
 
 export function clampSimulationParams(params: SimulationParams): SimulationParams {
-  const clampValue = (value: unknown, [min, max]: readonly [number, number]): number => {
+  // Shared simulationParamsSchema owns finite numeric bounds and N rounding.
+  // Non-finite values are normalized to contract endpoints first so malformed
+  // worker input stays deterministic; boolean/enum coercion behavior is kept.
+  const normalizeBoundInput = (
+    value: unknown,
+    [min, max]: readonly [number, number],
+  ): number => {
     if (typeof value !== "number" || Number.isNaN(value)) return min;
     if (value === Number.POSITIVE_INFINITY) return max;
     if (value === Number.NEGATIVE_INFINITY) return min;
-    return Math.min(max, Math.max(min, value));
+    return value;
   };
 
   const correction = params.multipleTestingCorrection;
@@ -114,27 +120,31 @@ export function clampSimulationParams(params: SimulationParams): SimulationParam
       ? correction
       : DEFAULT_CORRECTION;
 
-  const clamped: SimulationParams = {
-    replicatesPerGroup: Math.round(
-      clampValue(params.replicatesPerGroup, parameterBounds.replicatesPerGroup),
+  const candidate = {
+    replicatesPerGroup: normalizeBoundInput(
+      params.replicatesPerGroup,
+      parameterBounds.replicatesPerGroup,
     ),
-    assumedEffectSize: clampValue(params.assumedEffectSize, parameterBounds.assumedEffectSize),
-    edgeEffectDriftPct: clampValue(
+    assumedEffectSize: normalizeBoundInput(
+      params.assumedEffectSize,
+      parameterBounds.assumedEffectSize,
+    ),
+    edgeEffectDriftPct: normalizeBoundInput(
       params.edgeEffectDriftPct,
       parameterBounds.edgeEffectDriftPct,
     ),
-    pipettingVariancePct: clampValue(
+    pipettingVariancePct: normalizeBoundInput(
       params.pipettingVariancePct,
       parameterBounds.pipettingVariancePct,
     ),
     randomizedLayout: params.randomizedLayout === true,
     blockedByBatch: params.blockedByBatch === true,
     excludeEdgeWells: params.excludeEdgeWells === true,
-    alphaThreshold: clampValue(params.alphaThreshold, parameterBounds.alphaThreshold),
+    alphaThreshold: normalizeBoundInput(params.alphaThreshold, parameterBounds.alphaThreshold),
     multipleTestingCorrection,
   };
 
-  return clamped;
+  return simulationParamsSchema.parse(candidate);
 }
 
 function canonicalNumber(value: number): string {
@@ -431,9 +441,13 @@ export function simulate(presetId: ExperimentId, params: SimulationParams): Simu
 
     const controlVariance = controlM2 / (controlCount - 1);
     const treatmentVariance = treatmentM2 / (treatmentCount - 1);
-    const treatmentTerm = treatmentVariance / treatmentCount;
-    const controlTerm = controlVariance / controlCount;
-    const standardError = Math.sqrt(treatmentTerm + controlTerm);
+    const { standardError, criticalValue } = welchTestCore({
+      varianceA: treatmentVariance,
+      nA: treatmentCount,
+      varianceB: controlVariance,
+      nB: controlCount,
+      alpha,
+    });
 
     if (!(standardError > 0)) {
       const diff0 = treatmentMean - controlMean;
@@ -443,16 +457,11 @@ export function simulate(presetId: ExperimentId, params: SimulationParams): Simu
       continue;
     }
 
-    const df =
-      (treatmentTerm + controlTerm) ** 2 /
-      (treatmentTerm ** 2 / (treatmentCount - 1) +
-        controlTerm ** 2 / (controlCount - 1));
-    const critical = studentTCritical(alpha, df);
     const diff0 = treatmentMean - controlMean;
     const diff1 = diff0 + effect;
 
-    if (Math.abs(diff0 / standardError) > critical) h0Rejections += 1;
-    if (Math.abs(diff1 / standardError) > critical) h1Rejections += 1;
+    if (Math.abs(diff0 / standardError) > criticalValue) h0Rejections += 1;
+    if (Math.abs(diff1 / standardError) > criticalValue) h1Rejections += 1;
   }
 
   const power = h1Rejections / MONTE_CARLO_TRIALS;

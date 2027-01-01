@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { simulationParamsSchema } from "@/lib/contracts";
 import type { SimulationParams, SimulationReply, SimulationRequest, Well } from "@/lib/contracts";
 import {
   INTERIOR_WELLS,
@@ -12,7 +13,7 @@ import {
   simulate,
 } from "@/lib/monte-carlo";
 import { presets } from "@/lib/presets";
-import { studentTCritical, studentTTwoSidedPValue, welchTestFromMoments } from "@/lib/statistics";
+import { studentTCritical, studentTTwoSidedPValue, welchTestCore } from "@/lib/statistics";
 
 const presetById = Object.fromEntries(presets.map((preset) => [preset.id, preset]));
 
@@ -53,9 +54,10 @@ function logGammaIndependent(z: number): number {
 
 /**
  * Exact analytical power of the equal-variance two-sample t test:
- * P(T'_{df=2n-2, ncp=d*sqrt(n/2)} > tCrit), integrated over the chi-square
- * denominator distribution with Simpson quadrature. tCrit is the standard
- * two-sided 5% table value for df = 2n - 2 (for n=41, df=80: 1.990).
+ * P(|T'_{df=2n-2, ncp=d*sqrt(n/2)}| > tCrit), including both the upper and
+ * lower rejection tails, integrated over the chi-square denominator
+ * distribution with Simpson quadrature. tCrit is the standard two-sided table
+ * value for df = 2n - 2 (for n=41, df=80: 1.990 at alpha 0.05).
  */
 function analyticalPooledTPower(n: number, d: number, tCrit: number): number {
   const nu = 2 * n - 2;
@@ -67,7 +69,10 @@ function analyticalPooledTPower(n: number, d: number, tCrit: number): number {
     const logDensity = (half - 1) * Math.log(y) + logNorm - half * y;
     const density = Math.exp(logDensity);
     if (!Number.isFinite(density) || density === 0) return 0;
-    return (1 - normalCdfIndependent(tCrit * Math.sqrt(y) - delta)) * density;
+    const root = Math.sqrt(y);
+    const upperTail = 1 - normalCdfIndependent(tCrit * root - delta);
+    const lowerTail = normalCdfIndependent(-tCrit * root - delta);
+    return (upperTail + lowerTail) * density;
   };
   const limit = 3;
   const steps = 4000;
@@ -169,6 +174,38 @@ describe("deterministic simulation engine", () => {
     expect(Number.isFinite(negativeInfinity.type1Error)).toBe(true);
   });
 
+  it("reuses shared simulationParamsSchema for finite bounds while preserving normalization and coercion", () => {
+    const finite = params({
+      replicatesPerGroup: 4.6,
+      assumedEffectSize: -2,
+      edgeEffectDriftPct: 75,
+      pipettingVariancePct: 33.3,
+      alphaThreshold: 0.0001,
+    });
+    expect(clampSimulationParams(finite)).toEqual(simulationParamsSchema.parse(finite));
+    expect(clampSimulationParams(finite)).toMatchObject({
+      replicatesPerGroup: 5,
+      assumedEffectSize: 0.1,
+      edgeEffectDriftPct: 60,
+      pipettingVariancePct: 33.3,
+      alphaThreshold: 0.001,
+    });
+
+    const malformed = {
+      ...params(),
+      randomizedLayout: "yes",
+      blockedByBatch: 1,
+      excludeEdgeWells: null,
+      multipleTestingCorrection: "invalid",
+    } as unknown as SimulationParams;
+    expect(clampSimulationParams(malformed)).toMatchObject({
+      randomizedLayout: false,
+      blockedByBatch: false,
+      excludeEdgeWells: false,
+      multipleTestingCorrection: "none",
+    });
+  });
+
   it("returns a valid 8x12 first plate, Monte Carlo standard errors, and plate counts at N boundaries", () => {
     const low = simulate("cell-viability", params({ replicatesPerGroup: 2, edgeEffectDriftPct: 0, pipettingVariancePct: 0, randomizedLayout: true }));
     expect(low.trials).toBe(MONTE_CARLO_TRIALS);
@@ -267,6 +304,35 @@ describe("deterministic simulation engine", () => {
     expect(result.powerStandardError).toBeLessThanOrEqual(0.006);
   });
 
+  it("supports alpha extremes 0.001 and 0.1 at zero confounders", () => {
+    const n = 41;
+    const d = 0.8;
+    const cases: Array<{ alpha: number; tCritical: number }> = [
+      { alpha: 0.001, tCritical: 3.416 },
+      { alpha: 0.1, tCritical: 1.664 },
+    ];
+    for (const { alpha, tCritical } of cases) {
+      const input = params({
+        replicatesPerGroup: n,
+        assumedEffectSize: d,
+        edgeEffectDriftPct: 0,
+        pipettingVariancePct: 0,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: false,
+        alphaThreshold: alpha,
+        multipleTestingCorrection: "none",
+      });
+      expect(clampSimulationParams(input).alphaThreshold).toBe(alpha);
+      const result = simulate("cell-viability", input);
+      const referencePower = analyticalPooledTPower(n, d, tCritical);
+      expect(Number.isFinite(result.power)).toBe(true);
+      expect(Number.isFinite(result.type1Error)).toBe(true);
+      expect(Math.abs(result.power - referencePower)).toBeLessThanOrEqual(0.02);
+      expect(Math.abs(result.type1Error - alpha)).toBeLessThanOrEqual(0.01);
+    }
+  });
+
   it("meets the calibrated baseline preset 1 power and type-I targets", () => {
     const baseline = simulate("cell-viability", presetById["cell-viability"].params);
     expect(baseline.power).toBeLessThan(0.55);
@@ -356,10 +422,19 @@ describe("deterministic simulation engine", () => {
       expect(Math.abs(studentTCritical(0.05, df) - expected)).toBeLessThan(0.0005);
       expect(Math.abs(studentTTwoSidedPValue(expected, df) - 0.05)).toBeLessThan(0.0005);
     }
-    const welch = welchTestFromMoments({ meanA: 1.3, varianceA: 0.04, nA: 10, meanB: 1, varianceB: 0.09, nB: 12, alpha: 0.05 });
-    expect(welch.df).toBeGreaterThan(18);
-    expect(welch.df).toBeLessThan(22);
-    expect(welch.significant).toBe(true);
+    const core = welchTestCore({
+      varianceA: 0.04,
+      nA: 10,
+      varianceB: 0.09,
+      nB: 12,
+      alpha: 0.05,
+    });
+    expect(core.standardError).toBeCloseTo(Math.sqrt(0.04 / 10 + 0.09 / 12), 12);
+    expect(core.df).toBeGreaterThan(18);
+    expect(core.df).toBeLessThan(22);
+    const t = (1.3 - 1) / core.standardError;
+    expect(Math.abs(t) > core.criticalValue).toBe(true);
+    expect(studentTTwoSidedPValue(t, core.df)).toBeLessThan(0.05);
   });
 
   it("worker accepts SimulationRequest and posts SimulationReply for success and errors", async () => {
@@ -383,16 +458,34 @@ describe("deterministic simulation engine", () => {
       };
       scope.onmessage?.({ data: request });
       expect(posted).toHaveLength(1);
-      expect(posted[0]).toMatchObject({ requestId: 77 });
-      if ("result" in posted[0]) {
-        expect(posted[0].result.trials).toBe(MONTE_CARLO_TRIALS);
-      } else {
-        throw new Error("expected a result reply");
-      }
+      expect(posted[0]).toEqual({
+        requestId: 77,
+        result: simulate("cell-viability", request.params),
+      });
+
+      const outOfRangeRequest: SimulationRequest = {
+        requestId: 78,
+        presetId: "cell-viability",
+        params: params({
+          replicatesPerGroup: 500,
+          edgeEffectDriftPct: -25,
+          pipettingVariancePct: 99,
+          alphaThreshold: 5,
+          randomizedLayout: true,
+          blockedByBatch: true,
+          excludeEdgeWells: true,
+        }),
+      };
+      scope.onmessage?.({ data: outOfRangeRequest });
+      expect(posted).toHaveLength(2);
+      expect(posted[1]).toEqual({
+        requestId: 78,
+        result: simulate("cell-viability", outOfRangeRequest.params),
+      });
 
       scope.onmessage?.({ data: { requestId: 88, presetId: "cell-viability" } });
-      expect(posted).toHaveLength(2);
-      expect(posted[1]).toMatchObject({ requestId: 88, error: "Malformed simulation request" });
+      expect(posted).toHaveLength(3);
+      expect(posted[2]).toMatchObject({ requestId: 88, error: "Malformed simulation request" });
     } finally {
       scope.onmessage = priorOnMessage;
       scope.postMessage = priorPostMessage;
