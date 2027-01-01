@@ -16,8 +16,14 @@ const MAX_EVIDENCE_CHARS = 140;
 const GENERAL_NEGATION_RE =
   /\b(no|not|none|never|without|absent|missing|lack\w*|omitted|unblinded|unblocked|unadjusted|unmitigated|unverified|unjustified|cannot|does\s+not|do\s+not|did\s+not|fail\w*\s+to)\b/i;
 
+const LOCAL_NEGATION_RE =
+  /\b(no|not|none|never|without|absent|missing|lack\w*|omitted|cannot|does\s+not|do\s+not|did\s+not|fail\w*\s+to)\s+(?:(?:a|an|the|any|explicit|advance|prior)\s+|(?:[a-z0-9-]+\s+){1,3}(?:or|and|nor)\s+)?$/i;
+
 const BIOLOGICAL_KEYWORD_RE =
   /\b(cell|cells|strain|yeast|bacteria|algae|mouse|mice|rat|tissue|culture|media|medium|serum|pcr|qpcr|rna|dna|protein|antibody|enzyme|viability|drug|compound|solvent|dmso|reagent|incubator|pbs|lysis\s+buffer|assay\s+buffer|tris\s+buffer|hepes\s+buffer|reaction\s+buffer|elution\s+buffer)\b/i;
+
+const PLATE_KEYWORD_RE =
+  /\b(plate|plates|96[- ]?well|well|wells|microplate|dish|tray)\b/i;
 
 export const NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS: readonly GateId[] = [
   "cell_or_strain_verified",
@@ -28,9 +34,16 @@ export const NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS: readonly GateId[] = [
   "incubator_position_rotated",
 ] as const;
 
+export const PLATE_ONLY_GATE_IDS: readonly GateId[] = [
+  "plate_edge_randomized",
+  "edge_wells_mitigated",
+] as const;
+
 const NON_BIOLOGICAL_INAPPLICABLE_SET = new Set<GateId>(
   NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS,
 );
+
+const PLATE_ONLY_GATE_SET = new Set<GateId>(PLATE_ONLY_GATE_IDS);
 
 /**
  * Built-in presets are biological. For custom Methods text, treat the protocol
@@ -46,6 +59,18 @@ export function isNonBiologicalProtocol(
     .filter((text) => text.trim().length > 0)
     .join(" ");
   return fullText.length > 0 && !BIOLOGICAL_KEYWORD_RE.test(fullText);
+}
+
+export function isNonPlateProtocol(
+  request: Pick<AuditRequest, "presetId" | "protocolSteps" | "nonBiological">,
+): boolean {
+  if (request.presetId !== "custom") return false;
+  if (!isNonBiologicalProtocol(request)) return false;
+  const fullText = request.protocolSteps
+    .map((step) => step.hardenedText)
+    .filter((text) => text.trim().length > 0)
+    .join(" ");
+  return fullText.length > 0 && !PLATE_KEYWORD_RE.test(fullText);
 }
 
 function trimEvidence(text: string): string {
@@ -68,9 +93,11 @@ function findPositiveEvidence(
   allowSafeNegation?: RegExp,
 ): string | null {
   for (const clause of clauses) {
-    if (!positive.test(clause)) continue;
+    const match = positive.exec(clause);
+    if (!match) continue;
     if (negative && negative.test(clause)) continue;
-    if (GENERAL_NEGATION_RE.test(clause)) {
+    const prefix = clause.slice(Math.max(0, match.index - 28), match.index);
+    if (LOCAL_NEGATION_RE.test(prefix)) {
       if (!allowSafeNegation || !allowSafeNegation.test(clause)) continue;
     }
     return trimEvidence(clause);
@@ -145,13 +172,15 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
         : null,
   },
   alpha_threshold_stated: {
-    positive: /\b(alpha|α)\s*(=|≤|<=|of|at)?\s*0?\.\d+\b|\b(?:alpha|significance)\s+(threshold|level)\b/i,
+    positive: /\b((?:alpha|α)\s*(?:=|≤|<=|of|at)?\s*0?\.\d+|(?:alpha|significance)\s+(?:threshold|level)(?:\s+(?:of|at|=|≤|<=)\s*0?\.\d+)?|p\s*<\s*0?\.\d+)\b/i,
     negative: /\b(alpha\s+(missing|unstated|absent)|no\s+alpha)\b/i,
+    topic: /\b(alpha|α|significance\s+(?:threshold|level))\b/i,
   },
   multiple_testing_corrected: {
-    positive: /\b(bonferroni|bh[- ]?fdr|benjamini|holm|false\s+discovery\s+rate|multiple[- ]testing\s+correction|no\s+multiple\s+comparisons?|(?:single|one)\s+(?:primary\s+)?(?:comparison|endpoint|outcome)|(?:single|one)\s+two[- ]group\s+comparison)\b/i,
+    positive: /\b(bonferroni|bh[- ]?fdr|benjamini|holm|false\s+discovery\s+rate|multiple[- ]testing\s+correction|no\s+multiple\s+comparisons?|(?:single|one)\s+(?:primary\s+)?(?:comparison|endpoint|outcome|hypothesis|test)|two[- ]group\s+comparison(?:\s+only)?|only\s+(?:one|a\s+single)\s+(?:primary\s+)?(?:comparison|endpoint|outcome))\b/i,
     negative: /\b(unadjusted|no\s+multiple[- ]testing\s+correction|without\s+(a\s+)?correction|multiple\s+comparisons?\s+(are\s+)?unadjusted)\b/i,
-    allowSafeNegation: /\b(no\s+multiple\s+comparisons?|(?:single|one)\s+(?:primary\s+)?(?:comparison|endpoint|outcome)|(?:single|one)\s+two[- ]group\s+comparison)\b/i,
+    allowSafeNegation: /\b(no\s+multiple\s+comparisons?|(?:single|one)\s+(?:primary\s+)?(?:comparison|endpoint|outcome|hypothesis|test)|two[- ]group\s+comparison(?:\s+only)?|only\s+(?:one|a\s+single)\s+(?:primary\s+)?(?:comparison|endpoint|outcome))\b/i,
+    topic: /\b(multiple[- ]testing|multiple\s+comparisons?|bonferroni|bh[- ]?fdr|benjamini|single\s+primary|one\s+primary|two[- ]group\s+comparison)\b/i,
     paramCheck: (req) =>
       req.params.multipleTestingCorrection !== "none"
         ? `params: multipleTestingCorrection=${req.params.multipleTestingCorrection}`
@@ -206,14 +235,16 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
     topic: /\b(?:treatment|processing|dosing|measurement)(?:[/& -]+(?:treatment|processing|dosing|measurement))*\s+order\b/i,
   },
   operator_blinded: {
-    positive: /\b(operator\s+blind\w*|blind\w*\s+(the\s+)?operator|masked\s+operator|blinded\s+to\s+group)\b/i,
+    positive: /\b((?:operator|assessor|evaluator|observer|investigator|technician|measurer|researcher)\s+(?:is\s+|was\s+|will\s+be\s+)?blind\w*|blind\w*\s+(?:the\s+)?(?:operator|assessor|evaluator|observer|investigator|technician|measurer|researcher)|masked\s+(?:operator|assessor|evaluator)|(?:single|double)[- ]blind\w*|blinded\s+to\s+(?:group|condition|treatment|allocation))\b/i,
     negative: /\b(unblinded|not\s+blinded|no\s+blinding|without\s+blinding)\b/i,
     contradiction: /\b(no\s+blinding|unblinded|not\s+blinded|without\s+blinding)\b/i,
+    topic: /\b(blind\w*|mask\w*)\b/i,
   },
   analysis_blinded: {
-    positive: /\b(analy\w*\s+blind\w*|blind\w*\s+(the\s+)?analy\w*|conceal\w*\s+group\s+identity\s+during\s+(measurement|analysis))\b/i,
+    positive: /\b((?:analy\w*|assessor|evaluator|statistician)\s+(?:is\s+|was\s+|will\s+be\s+)?blind\w*|blind\w*\s+(?:the\s+)?(?:analy\w*|assessor|evaluator|statistician)|double[- ]blind\w*|conceal\w*\s+group\s+identity\s+during\s+(?:measurement|analysis))\b/i,
     negative: /\b(unblinded|not\s+blinded|no\s+blinding|without\s+blinding)\b/i,
     contradiction: /\b(no\s+blinding|unblinded|not\s+blinded|without\s+blinding)\b/i,
+    topic: /\b(blind\w*|conceal\w*\s+group)\b/i,
   },
   allocation_concealed: {
     positive: /\b(allocation\s+conceal\w*|conceal\w*\s+allocation|sealed\s+opaque\s+envelopes?|central\s+allocation)\b/i,
@@ -307,6 +338,7 @@ export function reconcileAuditGates(
     .join(" | ");
   const clauses = splitClauses(fullText);
   const nonBio = isNonBiologicalProtocol(request);
+  const nonPlate = isNonPlateProtocol(request);
 
   const gates: GateResult[] = result.gates.map((gate) => {
     if (nonBio && NON_BIOLOGICAL_INAPPLICABLE_SET.has(gate.gateId)) {
@@ -314,10 +346,24 @@ export function reconcileAuditGates(
         ...gate,
         passed: false,
         value: 0,
+        confidence: null,
         applicable: false,
         source: "not_applicable" as const,
         evidence:
           "Not applicable to non-biological protocol (excluded from integrity pass rate)",
+      };
+    }
+
+    if (nonPlate && PLATE_ONLY_GATE_SET.has(gate.gateId)) {
+      return {
+        ...gate,
+        passed: false,
+        value: 0,
+        confidence: null,
+        applicable: false,
+        source: "not_applicable" as const,
+        evidence:
+          "Not applicable to non-plate protocol (excluded from integrity pass rate)",
       };
     }
 
@@ -356,6 +402,7 @@ export function reconcileAuditGates(
         ...gate,
         passed: true,
         value: Math.max(gate.value, 0.85),
+        confidence: gate.passed ? gate.confidence : null,
         applicable: true,
         source: fromTextAndModelAgreed ? ("model" as const) : ("deterministic" as const),
         evidence: effectivePositive,
@@ -368,6 +415,7 @@ export function reconcileAuditGates(
         ...gate,
         passed: false,
         value: Math.min(gate.value, 0.15),
+        confidence: gate.passed ? null : gate.confidence,
         applicable: true,
         source: "deterministic" as const,
         evidence: `Contradicted by protocol: ${contradiction}`,
@@ -380,6 +428,7 @@ export function reconcileAuditGates(
         ...gate,
         passed: false,
         value: Math.min(gate.value, 0.2),
+        confidence: gate.passed ? null : gate.confidence,
         applicable: true,
         source: "deterministic" as const,
         evidence: `Placeholder instruction only (no concrete rule specified): ${placeholder}`,
@@ -387,36 +436,14 @@ export function reconcileAuditGates(
     }
 
     const topicClause = findMatchingClause(clauses, rule.topic);
-    if (gate.passed) {
-      if (topicClause && !GENERAL_NEGATION_RE.test(topicClause)) {
-        return {
-          ...gate,
-          passed: true,
-          applicable: true,
-          source: "model" as const,
-          evidence: topicClause,
-        };
-      }
-      return {
-        ...gate,
-        passed: false,
-        value: Math.min(gate.value, 0.45),
-        applicable: true,
-        source: "deterministic" as const,
-        evidence: topicClause
-          ? `Source passage lacked verified basis: ${topicClause}`
-          : "Not documented in protocol text or parameters (ungrounded model pass rejected)",
-      };
-    }
-
     return {
       ...gate,
-      passed: false,
       applicable: true,
-      source: "deterministic" as const,
-      evidence: topicClause
-        ? `Source passage lacked verified basis: ${topicClause}`
-        : gate.evidence ?? "Not documented in protocol text or parameters",
+      source: "model" as const,
+      evidence:
+        topicClause && !GENERAL_NEGATION_RE.test(topicClause)
+          ? topicClause
+          : gate.evidence ?? null,
     };
   });
 

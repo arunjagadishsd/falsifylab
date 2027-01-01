@@ -5,7 +5,9 @@ import { gateIds, type AuditRequest, type AuditResult } from "../contracts";
 import { presets } from "../presets";
 import {
   isNonBiologicalProtocol,
+  isNonPlateProtocol,
   NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS,
+  PLATE_ONLY_GATE_IDS,
   reconcileAuditGates,
 } from "./reconcile-gates";
 import { gateHardeningBriefs } from "./protocol";
@@ -259,7 +261,7 @@ describe("reconcileAuditGates", () => {
     expect(byId.get("raw_data_plan_stated")?.source).toBe("deterministic");
   });
 
-  it("rejects ungrounded model passes deterministically when protocol text omits evidence", () => {
+  it("preserves uncontradicted Decision 2 model judgments as model-sourced while rejecting explicit contradictions", () => {
     const modelPassAudit: AuditResult = {
       passRate: 1,
       gates: gateIds.map((gateId) => ({
@@ -270,7 +272,7 @@ describe("reconcileAuditGates", () => {
         evidence: null,
       })),
     };
-    const bareQuartz: AuditRequest = {
+    const novelQuartz: AuditRequest = {
       presetId: "custom",
       params: {
         ...presets[0].params,
@@ -287,21 +289,23 @@ describe("reconcileAuditGates", () => {
           stepId: "q1",
           stage: "layout",
           action: "keep",
-          hardenedText: "Measure 17 quartz standards per group at optical wavelength.",
+          hardenedText:
+            "Measurements ceased once all 17 quartz standards finished. No stopping rule.",
           mitigatesGateIds: [],
         },
       ],
     };
 
-    const run1 = reconcileAuditGates(modelPassAudit, bareQuartz);
-    const run2 = reconcileAuditGates(emptyAudit(), bareQuartz);
-    const noul1 = run1.gates.filter((g) => g.source === "deterministic" && g.passed).map((g) => g.gateId);
-    const noul2 = run2.gates.filter((g) => g.source === "deterministic" && g.passed).map((g) => g.gateId);
-    expect(noul1).toEqual(noul2);
-    expect(run1.gates.find((g) => g.gateId === "stopping_rule_prespecified")?.passed).toBe(false);
-    expect(run1.gates.find((g) => g.gateId === "stopping_rule_prespecified")?.evidence).toContain(
-      "ungrounded model pass rejected",
-    );
+    const result = reconcileAuditGates(modelPassAudit, novelQuartz);
+    const byId = new Map(result.gates.map((gate) => [gate.gateId, gate]));
+    // Uncontradicted novel phrasing passed by Decision 2 is preserved (no catch-all regex veto)
+    expect(byId.get("raw_data_plan_stated")?.passed).toBe(true);
+    expect(byId.get("raw_data_plan_stated")?.source).toBe("model");
+    // Explicit contradiction is still deterministically rejected with confidence cleared
+    expect(byId.get("stopping_rule_prespecified")?.passed).toBe(false);
+    expect(byId.get("stopping_rule_prespecified")?.source).toBe("deterministic");
+    expect(byId.get("stopping_rule_prespecified")?.confidence).toBeNull();
+    expect(byId.get("stopping_rule_prespecified")?.evidence).toContain("Contradicted by protocol");
   });
 
   it("handles the non-biological LED experiment with lumens, pilot effect size, and dropout buffer", () => {
@@ -495,5 +499,69 @@ describe("reconcileAuditGates", () => {
     const concreteResult = reconcileAuditGates(emptyAudit(), concreteControls);
     expect(concreteResult.gates.find((g) => g.gateId === "negative_control_present")?.passed).toBe(true);
     expect(concreteResult.gates.find((g) => g.gateId === "positive_control_present")?.passed).toBe(true);
+  });
+
+  it("handles the ceramic-tile audit accurately: local negation, blinded assessor, single comparison, and non-plate N/A gates", () => {
+    const modelWrongAudit: AuditResult = {
+      passRate: 0.5,
+      gates: gateIds.map((gateId) => ({
+        gateId,
+        passed: gateId === "plate_edge_randomized" || gateId === "power_calculation_present",
+        value: gateId === "alpha_threshold_stated" ? 0.01 : 0.9,
+        confidence: 1.0,
+        evidence: null,
+      })),
+    };
+    const ceramicReq: AuditRequest = {
+      presetId: "custom",
+      params: {
+        ...presets[0].params,
+        replicatesPerGroup: 17,
+        assumedEffectSize: 0.65,
+        alphaThreshold: 0.01,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: false,
+        multipleTestingCorrection: "none",
+      },
+      protocolSteps: [
+        {
+          stepId: "t1",
+          stage: "prep",
+          action: "keep",
+          hardenedText:
+            "Compare two ceramic-tile coatings with 17 independent tiles per group. A blinded assessor measures reflectance.",
+          mitigatesGateIds: [],
+        },
+        {
+          stepId: "t2",
+          stage: "analysis",
+          action: "keep",
+          hardenedText:
+            "Single primary comparison, Cohen's d = 0.65, significance threshold of 0.01, never loosen alpha. No pilot data.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+
+    expect(isNonBiologicalProtocol(ceramicReq)).toBe(true);
+    expect(isNonPlateProtocol(ceramicReq)).toBe(true);
+
+    const reconciled = reconcileAuditGates(modelWrongAudit, ceramicReq);
+    const byId = new Map(reconciled.gates.map((gate) => [gate.gateId, gate]));
+
+    expect(byId.get("alpha_threshold_stated")?.passed).toBe(true);
+    expect(byId.get("alpha_threshold_stated")?.confidence).toBeNull();
+    expect(byId.get("operator_blinded")?.passed).toBe(true);
+    expect(byId.get("multiple_testing_corrected")?.passed).toBe(true);
+
+    for (const plateGate of PLATE_ONLY_GATE_IDS) {
+      expect(byId.get(plateGate)?.applicable).toBe(false);
+      expect(byId.get(plateGate)?.source).toBe("not_applicable");
+    }
+    for (const bioGate of NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS) {
+      expect(byId.get(bioGate)?.applicable).toBe(false);
+      expect(byId.get(bioGate)?.source).toBe("not_applicable");
+    }
   });
 });

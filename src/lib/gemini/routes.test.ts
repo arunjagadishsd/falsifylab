@@ -390,9 +390,9 @@ describe("audit route", () => {
       passed: false,
       value: 0.2,
       confidence: 0.8,
-      evidence: "Not documented in protocol text or parameters",
+      evidence: null,
       applicable: true,
-      source: "deterministic",
+      source: "model",
     });
     expect(data.gates.find((gate) => gate.gateId === "confounder_isolation_score")).toEqual({
       gateId: "confounder_isolation_score",
@@ -407,7 +407,6 @@ describe("audit route", () => {
     expect(data.gates.find((gate) => gate.gateId === "power_calculation_present")?.passed).toBe(false);
     const passedCount = data.gates.filter((gate) => gate.passed).length;
     expect(data.passRate).toBeCloseTo(passedCount / 35, 10);
-    expect(passedCount).toBeLessThan(10);
 
     expect(body.telemetry).toEqual(
       expect.objectContaining({

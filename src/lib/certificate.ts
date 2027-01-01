@@ -48,10 +48,12 @@ export function downloadCertificate(evidence: CertificateEvidence) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(certificate, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `falsifylab-${evidence.request.presetId}-certificate.json`;
+  const phase =
+    evidence.history && evidence.history.turns.length > 0 ? "hardened" : "baseline";
+  link.download = `falsifylab-${evidence.request.presetId}-${phase}-certificate.json`;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   return link.download;
 }

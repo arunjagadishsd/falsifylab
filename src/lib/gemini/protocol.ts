@@ -16,7 +16,9 @@ import { integrityGateById } from "../integrity-gates";
 import { truncateUtf8, utf8ByteLength } from "./audit";
 import {
   isNonBiologicalProtocol,
+  isNonPlateProtocol,
   NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS,
+  PLATE_ONLY_GATE_IDS,
 } from "./reconcile-gates";
 import {
   MAX_AUDIT_INPUT_BYTES,
@@ -410,15 +412,19 @@ function sanitizeRepairFeedback(value: unknown): string | null {
 
 function normalizeHardenFeedback(request: HardenPromptRequest): NormalizedHardenFeedback {
   const known = new Set<GateId>(gateIds);
-  const nonBioExcluded = isNonBiologicalProtocol(request)
-    ? new Set<GateId>(NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS)
-    : null;
+  const excluded = new Set<GateId>();
+  if (isNonBiologicalProtocol(request)) {
+    for (const id of NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS) excluded.add(id);
+  }
+  if (isNonPlateProtocol(request)) {
+    for (const id of PLATE_ONLY_GATE_IDS) excluded.add(id);
+  }
   const failingGateIds = uniqueGateIds(request.failingGateIds, known).filter(
-    (id) => !nonBioExcluded?.has(id),
+    (id) => !excluded.has(id),
   );
   const failingSet = new Set<GateId>(failingGateIds);
   const protectedGateIds = uniqueGateIds(request.protectedGateIds, known).filter(
-    (id) => !failingSet.has(id) && !nonBioExcluded?.has(id),
+    (id) => !failingSet.has(id) && !excluded.has(id),
   );
   return {
     failingGateIds,
@@ -641,6 +647,12 @@ function buildFullHardenInput(
     "For each failing gate, use its explicit detail field truthfully and start the stage's hardenedText with the compactClauses wording (or equally compact keywords) so the claims survive truncation. Set mitigatesGateIds to include every failing gate the step addresses.",
     "Write safeguards as planned protocol commitments (imperative or future tense). Never claim an action, verification, calculation, or record was already performed or exists unless it appears in the source or is explicitly supplied in repairFeedback.",
     `The integrity audit reads only preset, params, and stage texts joined per stage, keeping at most ${stageBudgetBytes} UTF-8 bytes per stage (unused stage space may be redistributed within the same ${MAX_AUDIT_INPUT_BYTES}-byte cap). Keep each stage's essential clauses within the first ${stageBudgetBytes} bytes and omit filler; overflow is truncated.`,
+    "Write summary and turnRationale strictly in plain scientific methodology terms — NEVER mention internal byte budgets, character caps, gate IDs, or evaluator limits.",
+    ...(isNonPlateProtocol(request)
+      ? [
+          "This protocol does not use assay plates or wells. Do NOT invent plate layouts, edge-well exclusions, or incubator positions; focus strictly on the actual experimental units described.",
+        ]
+      : []),
     "Keep simulationSpec consistent with the declared safeguards and these constraints.",
     "Never write meta-instructions like 'Prespecify objective outlier criteria' or 'State missing-data rule'; write the actual concrete operational rule (e.g., fixed readout after all planned N replicates with no peeking; retain all readings unless pre-run QC/hardware fault is logged; complete-case analysis without outcome-dependent drops).",
     "CROSS-STEP CONSISTENCY: Whenever simulationSpec.replicatesPerGroup changes, update EVERY stage (including prep, layout, treatment, readout, and analysis) that mentions a per-group sample count so no step retains the old baseline n (even if that stage is listed in unchangedStages).",
