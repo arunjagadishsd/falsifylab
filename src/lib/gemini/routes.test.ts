@@ -400,7 +400,8 @@ describe("audit route", () => {
       evidence: null,
     });
     expect(data.gates.find((gate) => gate.gateId === "sample_size_stated")?.passed).toBe(true);
-    expect(data.passRate).toBeCloseTo(33 / 35, 10);
+    expect(data.gates.find((gate) => gate.gateId === "power_calculation_present")?.passed).toBe(false);
+    expect(data.passRate).toBeCloseTo(32 / 35, 10);
 
     expect(body.telemetry).toEqual(
       expect.objectContaining({

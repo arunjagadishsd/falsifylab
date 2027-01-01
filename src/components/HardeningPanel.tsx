@@ -163,6 +163,7 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
 
   const powerTone: Tone = after === null ? "pending" : resolved?.powerMet ? "ok" : "bad";
   const type1Tone: Tone = after === null ? "pending" : resolved?.type1Met ? "ok" : "bad";
+  const turnType1Ceiling = effectiveType1Ceiling((after ?? before).params.alphaThreshold);
   const integrityMissing = after !== null && after.integrity === null;
   const integrityTone: Tone =
     after === null ? "pending" : integrityMissing ? "idle" : resolved?.integrityMet ? "ok" : "bad";
@@ -206,7 +207,11 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
         <span className="turn-metric-foot">
           <span>{after ? signedOrDash(after.type1Error, before.type1Error, 2) : "±— pp"}</span>
           <span className="turn-verdict">
-            {after === null ? "Awaiting re-simulation" : resolved?.type1Met ? "Within ≤ 5%" : "Exceeds 5%"}
+            {after === null
+              ? "Awaiting re-simulation"
+              : resolved?.type1Met
+                ? `Within ≤ ${formatPercent(turnType1Ceiling, 2)}`
+                : `Exceeds ${formatPercent(turnType1Ceiling, 2)}`}
           </span>
         </span>
       </div>
@@ -473,6 +478,7 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
     idle: "Ready · nothing applied until you start",
     running: `Running · turn ${turns.length === 0 ? 1 : Math.min(turns.length, HARDENING_MAX_TURNS)} of ${HARDENING_MAX_TURNS}`,
     converged: "Converged · all three targets met",
+    infeasible: "Stopped early · power ceiling reached at n = 96",
     exhausted: "Stopped · 3-turn cap reached",
     stopped: "Stopped by operator",
     error: "Loop halted on error",
@@ -500,7 +506,12 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
     if (hardening.status === "running" && index === turns.length + 1) {
       return { state: "active", label: "In progress" };
     }
-    if (hardening.status === "converged" || hardening.status === "exhausted" || hardening.status === "stopped") {
+    if (
+      hardening.status === "converged" ||
+      hardening.status === "infeasible" ||
+      hardening.status === "exhausted" ||
+      hardening.status === "stopped"
+    ) {
       return { state: "skipped", label: "Not run" };
     }
     return { state: "pending", label: "Queued" };

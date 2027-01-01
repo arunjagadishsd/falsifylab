@@ -35,7 +35,7 @@ export interface ProtocolTurn {
 export interface HardeningHistory {
   baseline: { request: AuditRequest; result: SimulationResult; audit: AuditResult | null };
   turns: ProtocolTurn[];
-  status: "verified" | "limit" | "interrupted" | "stopped";
+  status: "verified" | "infeasible" | "limit" | "interrupted" | "stopped";
   message: string;
 }
 
@@ -260,7 +260,7 @@ export async function runHardening(
         return {
           baseline,
           turns,
-          status: "limit",
+          status: "infeasible",
           message: `Best achievable design reached: at n=96 under fixed effect, noise, and alpha, modeled power caps at ${(result.power * 100).toFixed(1)}% (<80% target). Type-I error and protocol integrity meet targets.`,
         };
       }

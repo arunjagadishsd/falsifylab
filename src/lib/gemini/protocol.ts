@@ -15,6 +15,10 @@ export type CompileRequest = z.infer<typeof compileRequestSchema>;
 import { integrityGateById } from "../integrity-gates";
 import { truncateUtf8, utf8ByteLength } from "./audit";
 import {
+  isNonBiologicalProtocol,
+  NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS,
+} from "./reconcile-gates";
+import {
   MAX_AUDIT_INPUT_BYTES,
   MAX_GEMMA_PROMPT_BYTES,
   REASONING_SYSTEM_INSTRUCTION,
@@ -406,10 +410,15 @@ function sanitizeRepairFeedback(value: unknown): string | null {
 
 function normalizeHardenFeedback(request: HardenPromptRequest): NormalizedHardenFeedback {
   const known = new Set<GateId>(gateIds);
-  const failingGateIds = uniqueGateIds(request.failingGateIds, known);
+  const nonBioExcluded = isNonBiologicalProtocol(request)
+    ? new Set<GateId>(NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS)
+    : null;
+  const failingGateIds = uniqueGateIds(request.failingGateIds, known).filter(
+    (id) => !nonBioExcluded?.has(id),
+  );
   const failingSet = new Set<GateId>(failingGateIds);
   const protectedGateIds = uniqueGateIds(request.protectedGateIds, known).filter(
-    (id) => !failingSet.has(id),
+    (id) => !failingSet.has(id) && !nonBioExcluded?.has(id),
   );
   return {
     failingGateIds,
@@ -625,6 +634,7 @@ function buildFullHardenInput(
     "Retain stable stepId values for kept or modified steps.",
     "Put concise audit-relevant commitments first in each stage's hardenedText so the compact audit context has room for evidence.",
     "Do not invent reagent records or power justifications that are absent from the source; report them as missing or proposed in residualRisks.",
+    "Only include biological or wet-lab safeguards (cell/strain identity, reagent catalog/lot, vehicle solvent, incubator rotation) when the source protocol is biological. Never invent biological requirements for non-biological/materials/physical experiments; list those gates as not applicable in residualRisks.",
     request.stepPatch
       ? "Apply a targeted diff. Edit stages in stageRepairPlan and use stable step IDs."
       : "Make targeted minimal diffs: modify or insert steps only in stages listed in stageRepairPlan. Copy every step in unchangedStages verbatim (action \"keep\", same stepId, hardenedText, and mitigatesGateIds) instead of rewriting passing stages.",

@@ -1,5 +1,10 @@
 import type { AuditRequest, AuditResult, SimulationResult, Telemetry } from "./contracts";
-import { hardeningThresholds, meetsThresholds, type HardeningHistory } from "./protocol-loop";
+import {
+  effectiveType1Ceiling,
+  hardeningThresholds,
+  meetsThresholds,
+  type HardeningHistory,
+} from "./protocol-loop";
 
 interface CertificateEvidence {
   request: AuditRequest;
@@ -17,7 +22,11 @@ export function makeCertificate(evidence: CertificateEvidence) {
     issuedAt: new Date().toISOString(),
     scope:
       "Generalized two-group 96-well plate Monte Carlo model (independent biological units per group; does not model nested technical sub-replicates or assay-specific kinetics) and AI judgments about documented methodology when available. Proposed safeguards describe procedures for a future study. Experimental validity requires empirical evidence.",
-    criteria: hardeningThresholds,
+    criteria: {
+      ...hardeningThresholds,
+      maxType1Error: effectiveType1Ceiling(evidence.request.params.alphaThreshold),
+      alphaThreshold: evidence.request.params.alphaThreshold,
+    },
     outcome: evidence.audit
       ? meetsThresholds(evidence.result, evidence.audit, evidence.request.params)
         ? "modeled-thresholds-met"

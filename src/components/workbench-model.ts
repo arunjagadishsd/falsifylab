@@ -156,6 +156,7 @@ export type HardeningStatus =
   | "idle"
   | "running"
   | "converged"
+  | "infeasible"
   | "exhausted"
   | "stopped"
   | "error";

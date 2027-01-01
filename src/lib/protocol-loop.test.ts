@@ -260,6 +260,24 @@ it("runs the universal prospective planner for custom protocols and stops early 
 
   expect(propose).toHaveBeenCalledTimes(1);
   expect(propose.mock.calls[0][0].repairFeedback).toContain("n=96");
-  expect(run.status).toBe("limit");
+  expect(run.status).toBe("infeasible");
   expect(run.message).toContain("Best achievable design reached");
+});
+
+it("exports canonical alpha-aware maxType1Error in the certificate JSON", () => {
+  const customReq: AuditRequest = {
+    ...request,
+    presetId: "custom",
+    params: { ...request.params, alphaThreshold: 0.01 },
+  };
+  const cert = makeCertificate({
+    request: customReq,
+    result: { ...baseline.result, power: 0.85, type1Error: 0.0102 },
+    audit: auditOf(true),
+    auditTelemetry: null,
+    compileTelemetry: null,
+    history: null,
+  });
+  expect(cert.criteria.maxType1Error).toBe(0.013);
+  expect(cert.criteria.alphaThreshold).toBe(0.01);
 });

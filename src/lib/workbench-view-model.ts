@@ -80,9 +80,10 @@ export function useWorkbenchViewModel(gates: readonly IntegrityGate[]): Workbenc
     : availability === "unknown" ? "offline" : availability;
   const hardeningStatus = busy === "harden" ? "running"
     : history?.status === "verified" ? "converged"
-      : history?.status === "limit" ? "exhausted"
-        : history?.status === "stopped" ? "stopped"
-          : history?.status === "interrupted" ? "error" : "idle";
+      : history?.status === "infeasible" ? "infeasible"
+        : history?.status === "limit" ? "exhausted"
+          : history?.status === "stopped" ? "stopped"
+            : history?.status === "interrupted" ? "error" : "idle";
 
   return {
     mode: presetId === "custom" ? "custom" : "preset",
