@@ -1,12 +1,24 @@
 "use client";
 
 import { gateIdGroups } from "@/lib/contracts";
-import type { AuditResult, GateId, GateGroup, IntegrityGate, ProtocolStep, Telemetry } from "@/lib/contracts";
+import type {
+  AuditResult,
+  GateId,
+  GateGroup,
+  IntegrityGate,
+  ProtocolStep,
+  Telemetry,
+} from "@/lib/contracts";
 import type { WorkbenchModel } from "./workbench-model";
 import { getFinalHardenedTurn, makeHardeningSnapshot } from "./workbench-model";
 import { buildComparisonRows } from "./verification-rows";
 import {
-  ACTION_LABELS,
+  STEP_DIFF_LABELS,
+  buildBaselineToFinalDiff,
+  type StepDiffKind,
+  type StepDiffRow,
+} from "./print-diff";
+import {
   CACHE_LABELS,
   GATE_GROUP_META,
   GATE_GROUP_ORDER,
@@ -92,8 +104,18 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
     return { group, total: groupGates.length, scored: scored.length, passed };
   });
 
-  const diffSteps: readonly ProtocolStep[] = finalTurn?.protocolSteps ?? protocolSteps;
-  const diffIsHardened = Boolean(finalTurn && finalTurn.protocolSteps.length > 0);
+  const baselineSteps: readonly ProtocolStep[] = experiment.protocolSteps;
+  const diffRows: StepDiffRow[] = finalTurn
+    ? buildBaselineToFinalDiff(baselineSteps, finalTurn.protocolSteps)
+    : [];
+  const diffCounts: Record<StepDiffKind, number> = {
+    inserted: 0,
+    changed: 0,
+    unchanged: 0,
+    removed: 0,
+  };
+  for (const row of diffRows) diffCounts[row.kind] += 1;
+  const referenceSteps: readonly ProtocolStep[] = protocolSteps;
 
   const recordTimestamp =
     hardening.finishedAt ?? hardening.startedAt ?? audit.lastRunAt ?? null;
@@ -324,36 +346,116 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
       </section>
 
       <section className="print-section">
-        <h2>5 · {diffIsHardened ? "Hardened protocol diff" : "Current protocol steps"}</h2>
-        {!diffIsHardened ? (
+        <h2>
+          5 ·{" "}
+          {finalTurn
+            ? "Hardened protocol diff (original baseline → final proposal)"
+            : "Current protocol steps"}
+        </h2>
+        {!finalTurn ? (
           <p className="print-muted">
-            No hardened proposal is recorded; showing the current protocol steps for reference.
+            No hardened proposal is recorded; showing the baseline/current protocol steps for
+            reference.
           </p>
-        ) : finalTurn?.summary ? (
-          <p className="print-sub">
-            <strong>Turn {finalTurn.turn} summary:</strong> {finalTurn.summary}
-            {finalTurn.turnRationale ? ` Rationale: ${finalTurn.turnRationale}` : ""}
-          </p>
-        ) : null}
-        {diffSteps.length === 0 ? (
+        ) : (
+          <>
+            <p className="print-sub">
+              <strong>
+                Baseline → final (turn {finalTurn.turn}), matched by stepId:
+              </strong>{" "}
+              {baselineSteps.length} baseline step{baselineSteps.length === 1 ? "" : "s"} compared
+              against {finalTurn.protocolSteps.length} final step
+              {finalTurn.protocolSteps.length === 1 ? "" : "s"} — {diffCounts.changed} changed ·{" "}
+              {diffCounts.inserted} inserted · {diffCounts.unchanged} unchanged ·{" "}
+              {diffCounts.removed} removed. Baseline wording is taken from the original protocol (
+              {experiment.sourceName ?? (mode === "custom" ? "compiled Methods" : "curated preset")}
+              ); final wording is taken from turn {finalTurn.turn}.
+            </p>
+            {finalTurn.summary ? (
+              <p className="print-sub">
+                <strong>Turn {finalTurn.turn} summary:</strong> {finalTurn.summary}
+                {finalTurn.turnRationale ? ` Rationale: ${finalTurn.turnRationale}` : ""}
+              </p>
+            ) : null}
+          </>
+        )}
+
+        {finalTurn ? (
+          diffRows.length === 0 ? (
+            <p className="print-muted">No protocol steps recorded for the baseline or final protocol.</p>
+          ) : (
+            <ol className="print-diff">
+              {diffRows.map((row, index) => (
+                <li
+                  key={`${row.kind}-${row.stepId}-${index}`}
+                  className="print-diff-step"
+                  data-diff-kind={row.kind}
+                >
+                  <div className="print-diff-head">
+                    <span>
+                      {STAGE_META[row.stage].index} · {STAGE_META[row.stage].label} · stepId{" "}
+                      {row.stepId}
+                    </span>
+                    <span className="print-diff-action">{STEP_DIFF_LABELS[row.kind]}</span>
+                  </div>
+
+                  {row.kind === "changed" ? (
+                    <>
+                      <p className="print-diff-before">
+                        <strong>Baseline wording:</strong> {row.baselineText}
+                      </p>
+                      <p className="print-diff-after">
+                        <strong>Final wording (turn {finalTurn.turn}):</strong> {row.finalText}
+                      </p>
+                    </>
+                  ) : null}
+
+                  {row.kind === "unchanged" ? (
+                    <p className="print-diff-after">
+                      <strong>Unchanged wording (baseline = final):</strong> {row.baselineText}
+                    </p>
+                  ) : null}
+
+                  {row.kind === "inserted" ? (
+                    <p className="print-diff-after">
+                      <strong>Inserted in final (no baseline step with this stepId):</strong>{" "}
+                      {row.finalText}
+                    </p>
+                  ) : null}
+
+                  {row.kind === "removed" ? (
+                    <p className="print-diff-before">
+                      <strong>Removed in final — baseline wording:</strong> {row.baselineText}
+                    </p>
+                  ) : null}
+
+                  {row.mitigatesGateIds.length > 0 ? (
+                    <p className="print-diff-gates">
+                      Mitigates:{" "}
+                      {row.mitigatesGateIds
+                        .map((gateId) => gateLabelMap.get(gateId) ?? formatGateId(gateId))
+                        .join(" · ")}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+          )
+        ) : referenceSteps.length === 0 ? (
           <p className="print-muted">No protocol steps recorded for this protocol.</p>
         ) : (
           <ol className="print-diff">
-            {diffSteps.map((step, index) => (
+            {referenceSteps.map((step, index) => (
               <li key={`${step.stepId}-${index}`} className="print-diff-step">
                 <div className="print-diff-head">
                   <span>
-                    {STAGE_META[step.stage].index} · {STAGE_META[step.stage].label}
+                    {STAGE_META[step.stage].index} · {STAGE_META[step.stage].label} · stepId{" "}
+                    {step.stepId}
                   </span>
-                  <span className="print-diff-action">{ACTION_LABELS[step.action]}</span>
+                  <span className="print-diff-action">Baseline reference</span>
                 </div>
-                {step.action !== "keep" && step.originalText ? (
-                  <p className="print-diff-before">
-                    <strong>Before:</strong> {step.originalText}
-                  </p>
-                ) : null}
                 <p className="print-diff-after">
-                  <strong>{step.action === "keep" ? "Step:" : "After:"}</strong> {step.hardenedText}
+                  <strong>Baseline wording:</strong> {step.hardenedText}
                 </p>
                 {step.mitigatesGateIds.length > 0 ? (
                   <p className="print-diff-gates">
@@ -367,6 +469,7 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
             ))}
           </ol>
         )}
+
         {finalTurn && finalTurn.residualRisks.length > 0 ? (
           <div className="print-risks">
             <h3>Residual risks noted by the hardening model</h3>
