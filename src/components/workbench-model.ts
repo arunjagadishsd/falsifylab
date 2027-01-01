@@ -82,7 +82,26 @@ export interface CompileView {
 export interface IntegritySnapshot {
   passRate: number;
   passedGates: number;
+  failedGates: number;
+  notApplicableGates: number;
   totalGates: number;
+}
+
+export function summarizeAuditGates(audit: AuditResult) {
+  const applicableGates = audit.gates.filter((gate) => gate.applicable !== false);
+  const notApplicableGates = audit.gates.length - applicableGates.length;
+  const passedGates = applicableGates.filter((gate) => gate.passed).length;
+  const failedGates = applicableGates.length - passedGates;
+  const totalApplicable = applicableGates.length;
+  const passRate = totalApplicable > 0 ? passedGates / totalApplicable : audit.passRate;
+  return {
+    applicableGates,
+    passedGates,
+    failedGates,
+    notApplicableGates,
+    totalApplicable,
+    passRate,
+  };
 }
 
 export interface HardeningSnapshot {
@@ -143,6 +162,8 @@ export interface HardeningTurnView {
   unresolvedGateIds: readonly GateId[];
   /** Previously passing gate IDs that failed in this turn's candidate. */
   regressedGateIds: readonly GateId[];
+  /** Cross-step sample-size or alpha contradictions found in candidate steps. */
+  consistencyIssues: readonly string[];
   /** Whether the loop accepted this candidate as the new working protocol. */
   applied: boolean;
   /** True when the proposal repeated a design that was already measured. */
@@ -164,6 +185,7 @@ export type HardeningStatus =
 export interface HardeningView {
   status: HardeningStatus;
   maxTurns: typeof HARDENING_MAX_TURNS;
+  maxSampleBudget: number;
   turns: readonly HardeningTurnView[];
   baseline: HardeningSnapshot | null;
   /** Latest observed loop phase for the running turn; null when idle or finished. */
@@ -212,6 +234,8 @@ export interface WorkbenchActions {
   setParam: <K extends keyof SimulationParams>(key: K, value: SimulationParams[K]) => void;
   /** Restore the active experiment's starting parameters. */
   resetParams: () => void;
+  /** Cap the maximum replicates per group allowed during auto-hardening. */
+  setMaxSampleBudget: (maxN: number) => void;
   /** Trigger (or retry) the 35-gate Decision 2 audit for current protocol + params. */
   runAudit: () => void | Promise<void>;
   /** Start the closed loop (max 3 turns). No-op while already running. */
@@ -297,17 +321,20 @@ export function makeHardeningSnapshot(
   result: SimulationResult,
   audit: AuditResult | null,
 ): HardeningSnapshot {
+  const summary = audit ? summarizeAuditGates(audit) : null;
   return {
     power: result.power,
     type1Error: result.type1Error,
     seed: result.seed,
     trials: result.trials,
     params,
-    integrity: audit
+    integrity: summary
       ? {
-          passRate: audit.passRate,
-          passedGates: audit.gates.filter((gate) => gate.passed).length,
-          totalGates: audit.gates.length,
+          passRate: summary.passRate,
+          passedGates: summary.passedGates,
+          failedGates: summary.failedGates,
+          notApplicableGates: summary.notApplicableGates,
+          totalGates: summary.totalApplicable,
         }
       : null,
   };

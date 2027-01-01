@@ -4048,3 +4048,65 @@ button:disabled {
     margin: 0 0 2px;
   }
 }
+
+/* ---------- Integrity gate N/A & provenance + sample budget ---------- */
+
+.gate-na {
+  opacity: 0.72;
+}
+
+.gate-na .gate-status-icon {
+  color: var(--ink-faint);
+}
+
+.gate-state-na {
+  color: var(--ink-faint);
+}
+
+.gate-source-tag {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--ink-soft);
+  background: rgba(28, 27, 24, 0.03);
+}
+
+.budget-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--paper-deep);
+  font-size: 11px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.budget-control input {
+  width: 52px;
+  padding: 2px 5px;
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  background: var(--instrument);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.budget-control input:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 1px;
+}
+
+.budget-unit {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-faint);
+}

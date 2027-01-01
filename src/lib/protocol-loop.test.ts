@@ -230,22 +230,35 @@ it("runs the universal prospective planner for custom protocols and stops early 
   const customReq: AuditRequest = {
     presetId: "custom",
     params: customParams,
-    protocolSteps: preset.protocolSteps,
+    protocolSteps: preset.protocolSteps.map((step) => ({
+      ...step,
+      hardenedText: step.hardenedText
+        .replace(/four/gi, "96")
+        .replace(/alpha 0\.05/gi, "alpha 0.01"),
+    })),
   };
   const customBaseline = {
     request: customReq,
     result: simulate("custom", customParams),
     audit: auditOf(false),
   };
-  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () =>
-    proposal({
-      ...customParams,
-      replicatesPerGroup: 96,
-      randomizedLayout: true,
-      blockedByBatch: true,
-      excludeEdgeWells: true,
-    }),
-  );
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () => ({
+    ok: true,
+    telemetry,
+    data: {
+      summary: "Raise to maximum sample budget",
+      turnRationale: "Reach ceiling under fixed alpha",
+      simulationSpec: {
+        ...customParams,
+        replicatesPerGroup: 96,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: true,
+      },
+      protocolSteps: customReq.protocolSteps,
+      residualRisks: ["Modeled power ceiling below 80% at n=96"],
+    },
+  }));
   const run = await runHardening(
     customBaseline,
     {
@@ -280,4 +293,110 @@ it("exports canonical alpha-aware maxType1Error in the certificate JSON", () => 
   });
   expect(cert.criteria.maxType1Error).toBe(0.013);
   expect(cert.criteria.alphaThreshold).toBe(0.01);
+});
+
+it("rejects proposals with cross-step sample-size contradictions and feeds them back for repair", async () => {
+  const targetParams = {
+    ...preset.params,
+    replicatesPerGroup: 61,
+    randomizedLayout: true,
+    blockedByBatch: true,
+    excludeEdgeWells: true,
+  };
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>()
+    .mockResolvedValueOnce({
+      ok: true,
+      telemetry,
+      data: {
+        summary: "Updated layout only",
+        turnRationale: "Raised n to 61",
+        simulationSpec: targetParams,
+        protocolSteps: [
+          { stepId: "prep", stage: "prep", action: "keep", hardenedText: "Prepare 17 standards per group.", mitigatesGateIds: [] },
+          { stepId: "layout", stage: "layout", action: "modify", hardenedText: "Allocate 61 per group.", mitigatesGateIds: [] },
+          { stepId: "analysis", stage: "analysis", action: "modify", hardenedText: "Analyze 61 per group at alpha 0.05.", mitigatesGateIds: [] },
+        ],
+        residualRisks: [],
+      },
+    })
+    .mockResolvedValueOnce({
+      ok: true,
+      telemetry,
+      data: {
+        summary: "Updated prep to match n=61",
+        turnRationale: "Fixed contradiction",
+        simulationSpec: targetParams,
+        protocolSteps: [
+          { stepId: "prep", stage: "prep", action: "modify", hardenedText: "Prepare 61 standards per group.", mitigatesGateIds: [] },
+        ],
+        residualRisks: [],
+      },
+    });
+  const audit = vi.fn(async () => ({ ok: true as const, data: auditOf(true), telemetry }));
+  const run = await runHardening(
+    baseline,
+    { propose, audit, simulate: async (input) => simulate(input.presetId, input.params) },
+    new AbortController().signal,
+    () => {},
+  );
+
+  expect(run.turns[0].applied).toBe(false);
+  expect(run.turns[0].consistencyIssues?.[0]).toContain("17 per group");
+  expect(propose.mock.calls[1][0].repairFeedback).toContain("Cross-step consistency check failed");
+  expect(run.status).toBe("verified");
+  expect(run.turns).toHaveLength(2);
+});
+
+it("caps replicatesPerGroup at maxReplicatesPerGroup and reports infeasible at the budget", async () => {
+  const customParams = {
+    ...preset.params,
+    replicatesPerGroup: 10,
+    assumedEffectSize: 0.45,
+    alphaThreshold: 0.01,
+    randomizedLayout: true,
+    blockedByBatch: true,
+    excludeEdgeWells: true,
+  };
+  const customReq: AuditRequest = {
+    presetId: "custom",
+    params: customParams,
+    protocolSteps: [
+      { stepId: "layout", stage: "layout", action: "keep", hardenedText: "Allocate 24 per group.", mitigatesGateIds: [] },
+    ],
+  };
+  const customBaseline = {
+    request: customReq,
+    result: simulate("custom", customParams),
+    audit: auditOf(false),
+  };
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () => ({
+    ok: true,
+    telemetry,
+    data: {
+      summary: "Attempted n=60",
+      turnRationale: "Wanted higher power",
+      simulationSpec: { ...customParams, replicatesPerGroup: 60 },
+      protocolSteps: [
+        { stepId: "layout", stage: "layout", action: "modify", hardenedText: "Allocate 24 per group.", mitigatesGateIds: [] },
+      ],
+      residualRisks: [],
+    },
+  }));
+  const run = await runHardening(
+    customBaseline,
+    {
+      propose,
+      plan: async (input) => simulate(input.presetId, input.params),
+      simulate: async (input) => simulate(input.presetId, input.params),
+      audit: async () => ({ ok: true as const, data: auditOf(true), telemetry }),
+    },
+    new AbortController().signal,
+    () => {},
+    undefined,
+    { maxReplicatesPerGroup: 24 },
+  );
+
+  expect(run.status).toBe("infeasible");
+  expect(run.turns[0].request.params.replicatesPerGroup).toBe(24);
+  expect(run.message).toContain("n=24");
 });

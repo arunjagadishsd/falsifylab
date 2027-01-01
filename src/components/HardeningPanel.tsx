@@ -169,13 +169,13 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
     after === null ? "pending" : integrityMissing ? "idle" : resolved?.integrityMet ? "ok" : "bad";
 
   const integrityBeforeText = before.integrity
-    ? `${formatPercent(before.integrity.passRate, 0)} (${before.integrity.passedGates}/${before.integrity.totalGates})`
+    ? `${formatPercent(before.integrity.passRate, 1)} (${before.integrity.passedGates}/${before.integrity.totalGates}${before.integrity.notApplicableGates > 0 ? ` · ${before.integrity.notApplicableGates} N/A` : ""})`
     : "Not audited";
   const integrityAfterText =
     after === null
       ? "Pending"
       : after.integrity
-        ? `${formatPercent(after.integrity.passRate, 0)} (${after.integrity.passedGates}/${after.integrity.totalGates})`
+        ? `${formatPercent(after.integrity.passRate, 1)} (${after.integrity.passedGates}/${after.integrity.totalGates}${after.integrity.notApplicableGates > 0 ? ` · ${after.integrity.notApplicableGates} N/A` : ""})`
         : "Not audited";
 
   return (
@@ -226,7 +226,7 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
         <span className="turn-metric-foot">
           <span>
             {after && after.integrity && before.integrity
-              ? signedOrDash(after.integrity.passRate, before.integrity.passRate, 0)
+              ? signedOrDash(after.integrity.passRate, before.integrity.passRate, 1)
               : "—"}
           </span>
           <span className="turn-verdict">
@@ -328,15 +328,18 @@ function TurnCard({ turn, gates }: { turn: HardeningTurnView; gates: readonly In
     }
   })();
 
+  const hasConsistencyIssues = turn.consistencyIssues.length > 0;
   const outcomeChip = converged
     ? "Converged — targets met"
-    : auditUnavailable
-      ? "Audit unavailable — integrity not scored"
-      : turn.duplicate
-        ? "Repeated a measured design"
-        : !turn.applied
-          ? "Passing gates lost — not applied"
-          : "Targets not all met";
+    : hasConsistencyIssues
+      ? "Cross-step contradiction — not applied"
+      : auditUnavailable
+        ? "Audit unavailable — integrity not scored"
+        : turn.duplicate
+          ? "Repeated a measured design"
+          : !turn.applied
+            ? "Passing gates lost — not applied"
+            : "Targets not all met";
 
   return (
     <article className={`turn-card turn-${turn.status}`} aria-label={`Hardening turn ${turn.turn}`}>
@@ -388,8 +391,21 @@ function TurnCard({ turn, gates }: { turn: HardeningTurnView; gates: readonly In
       {turn.after ? (
         <p className="turn-mc-note">
           Re-simulation: {turn.after.trials.toLocaleString("en-US")} trials · seed {turn.after.seed}
+          {" · "}Sample cost: n={turn.before.params.replicatesPerGroup} →{" "}
+          {turn.after.params.replicatesPerGroup}/group (
+          {(turn.after.params.replicatesPerGroup / Math.max(1, turn.before.params.replicatesPerGroup)).toFixed(2)}×)
           {turn.after.integrity ? "" : " · Decision 2 audit unavailable for this turn"}
         </p>
+      ) : null}
+
+      {hasConsistencyIssues ? (
+        <div className="inline-alert inline-alert-coral" role="alert">
+          <TriangleAlert size={13} aria-hidden="true" />
+          <div>
+            <strong>Cross-step contradiction detected</strong>
+            <span>{turn.consistencyIssues.join(" ")}</span>
+          </div>
+        </div>
       ) : null}
 
       {turn.error ? (
@@ -478,7 +494,7 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
     idle: "Ready · nothing applied until you start",
     running: `Running · turn ${turns.length === 0 ? 1 : Math.min(turns.length, HARDENING_MAX_TURNS)} of ${HARDENING_MAX_TURNS}`,
     converged: "Converged · all three targets met",
-    infeasible: "Stopped early · power ceiling reached at n = 96",
+    infeasible: `Stopped early · power ceiling reached at n = ${hardening.maxSampleBudget}`,
     exhausted: "Stopped · 3-turn cap reached",
     stopped: "Stopped by operator",
     error: "Loop halted on error",
@@ -586,6 +602,23 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
             <ArrowRight size={14} aria-hidden="true" />
           </button>
         )}
+        <label className="budget-control" htmlFor="max-sample-budget-input">
+          <span>Max sample budget</span>
+          <input
+            id="max-sample-budget-input"
+            type="number"
+            min={4}
+            max={96}
+            step={1}
+            value={hardening.maxSampleBudget}
+            disabled={running || designLocked}
+            onChange={(e) => {
+              const parsed = Number.parseInt(e.target.value, 10);
+              if (Number.isFinite(parsed)) actions.setMaxSampleBudget(parsed);
+            }}
+          />
+          <span className="budget-unit">n/group</span>
+        </label>
         <div className="hardening-status">
           <span className={`status-line status-${hardening.status}`}>
             <ShieldCheck size={13} aria-hidden="true" />
@@ -655,7 +688,7 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
           Baseline snapshot: Power {formatPercent(baseline.power, 1)} · Type-I{" "}
           {formatPercent(baseline.type1Error, 2)} · Integrity{" "}
           {baseline.integrity
-            ? `${formatPercent(baseline.integrity.passRate, 0)} (${baseline.integrity.passedGates}/${baseline.integrity.totalGates})`
+            ? `${formatPercent(baseline.integrity.passRate, 1)} (${baseline.integrity.passedGates}/${baseline.integrity.totalGates}${baseline.integrity.notApplicableGates > 0 ? ` · ${baseline.integrity.notApplicableGates} N/A` : ""})`
             : "Not audited"}
         </p>
       ) : null}

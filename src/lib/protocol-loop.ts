@@ -3,6 +3,7 @@ import type {
   SimulationParams, SimulationResult, Telemetry,
 } from "./contracts";
 import { stages } from "./contracts";
+import { validateCrossStepConsistency } from "./protocol-consistency";
 
 export const hardeningThresholds = { power: 0.8, maxType1Error: 0.05, integrity: 0.9, maxTurns: 3 } as const;
 
@@ -30,6 +31,7 @@ export interface ProtocolTurn {
   duplicate?: boolean;
   unresolvedGateIds?: GateId[];
   regressedGateIds?: GateId[];
+  consistencyIssues?: string[];
 }
 
 export interface HardeningHistory {
@@ -82,7 +84,9 @@ export async function runHardening(
   signal: AbortSignal,
   onTurn: (turn: ProtocolTurn) => void,
   onProgress?: (progress: HardeningProgress) => void,
+  options?: { maxReplicatesPerGroup?: number },
 ): Promise<HardeningHistory> {
+  const maxN = Math.min(96, Math.max(2, Math.round(options?.maxReplicatesPerGroup ?? 96)));
   const turns: ProtocolTurn[] = [];
   let request = baseline.request;
   let result = baseline.result;
@@ -100,7 +104,7 @@ export async function runHardening(
         const ceiling = effectiveType1Ceiling(request.params.alphaThreshold);
         const maxParams = {
           ...request.params,
-          replicatesPerGroup: 96,
+          replicatesPerGroup: maxN,
           randomizedLayout: true,
           blockedByBatch: true,
           excludeEdgeWells: true,
@@ -108,11 +112,11 @@ export async function runHardening(
         const maxPlan = await dependencies.plan({ ...request, params: maxParams }, signal);
         if (maxPlan.power < hardeningThresholds.power) {
           infeasiblePowerCeiling = maxPlan.power;
-          repairFeedback = `At maximum n=96 under fixed effect, noise, and alpha=${request.params.alphaThreshold}, modeled power caps at ${(maxPlan.power * 100).toFixed(1)}% (<80% target) with ${(maxPlan.type1Error * 100).toFixed(2)}% Type-I error. Set simulationSpec.replicatesPerGroup=96 with randomizedLayout, blockedByBatch, and excludeEdgeWells true, document this power ceiling in residualRisks as a model-derived limit, and repair all failing integrity gates.`;
+          repairFeedback = `At max sample budget n=${maxN} under fixed effect, noise, and alpha=${request.params.alphaThreshold}, modeled power caps at ${(maxPlan.power * 100).toFixed(1)}% (<80% target) with ${(maxPlan.type1Error * 100).toFixed(2)}% Type-I error. Set simulationSpec.replicatesPerGroup=${maxN} with randomizedLayout, blockedByBatch, and excludeEdgeWells true, document this power ceiling in residualRisks as a model-derived limit, and repair all failing integrity gates.`;
         } else {
-          let low = Math.max(2, request.params.replicatesPerGroup);
-          let high = 96;
-          let bestN = 96;
+          let low = Math.min(maxN, Math.max(2, request.params.replicatesPerGroup));
+          let high = maxN;
+          let bestN = maxN;
           let bestPlan = maxPlan;
           for (let step = 0; step < 5 && low <= high; step++) {
             const mid = Math.floor((low + high) / 2);
@@ -132,12 +136,12 @@ export async function runHardening(
               low = mid + 1;
             }
           }
-          repairFeedback = `A prospective calculation using ${bestPlan.trials} simulated trials at the same effect, noise, and alpha=${request.params.alphaThreshold} estimated ${(bestPlan.power * 100).toFixed(2)}% power and ${(bestPlan.type1Error * 100).toFixed(2)}% Type-I error for n=${bestN} independent replicates per group with randomized blocked assignment and excluded edges. Set simulationSpec.replicatesPerGroup=${bestN} with randomizedLayout, blockedByBatch, and excludeEdgeWells true, document the a priori power calculation matching n=${bestN}, and label it as a model-derived assumption rather than observed or external evidence.`;
+          repairFeedback = `A prospective calculation using ${bestPlan.trials} simulated trials at the same effect, noise, and alpha=${request.params.alphaThreshold} estimated ${(bestPlan.power * 100).toFixed(2)}% power and ${(bestPlan.type1Error * 100).toFixed(2)}% Type-I error for n=${bestN} independent replicates per group with randomized blocked assignment and excluded edges. Set simulationSpec.replicatesPerGroup=${bestN} with randomizedLayout, blockedByBatch, and excludeEdgeWells true, update ALL protocol steps mentioning sample size to match n=${bestN}, and label it as a model-derived assumption.`;
         }
       }
       onProgress?.({ stage: "repairing", turn: number });
-      const failingGateIds = audit?.gates.filter((gate) => !gate.passed).map((gate) => gate.gateId) ?? [];
-      const protectedGateIds = audit?.gates.filter((gate) => gate.passed).map((gate) => gate.gateId) ?? [];
+      const failingGateIds = audit?.gates.filter((gate) => gate.applicable !== false && !gate.passed).map((gate) => gate.gateId) ?? [];
+      const protectedGateIds = audit?.gates.filter((gate) => gate.applicable !== false && gate.passed).map((gate) => gate.gateId) ?? [];
       const absentStages = stages.filter((stage) => !request.protocolSteps.some((step) => step.stage === stage && step.hardenedText.trim()));
       const feedback = [repairFeedback, absentStages.length ? `The protocol has no text for these stages: ${absentStages.join(", ")}.` : undefined]
         .filter(Boolean).join(" ").slice(0, 600);
@@ -158,14 +162,21 @@ export async function runHardening(
       const proposed = repair.data.simulationSpec;
       const original = baseline.request.params;
       const statisticalTargetsMet = meetsStatisticalThresholds(result, request.params);
-      const effective = statisticalTargetsMet ? request.params : {
+      const effectiveUnclamped = statisticalTargetsMet ? request.params : {
         ...proposed,
         assumedEffectSize: original.assumedEffectSize,
         edgeEffectDriftPct: original.edgeEffectDriftPct,
         pipettingVariancePct: original.pipettingVariancePct,
         alphaThreshold: Math.min(proposed.alphaThreshold, original.alphaThreshold),
       };
+      const effective = {
+        ...effectiveUnclamped,
+        replicatesPerGroup: Math.min(effectiveUnclamped.replicatesPerGroup, maxN),
+      };
       const notes: string[] = [];
+      if (effective.replicatesPerGroup < effectiveUnclamped.replicatesPerGroup) {
+        notes.push(`Sample size was capped at the configured max budget (n=${maxN}/group).`);
+      }
       if (statisticalTargetsMet && Object.keys(effective).some((key) => {
         const field = key as keyof typeof effective;
         return proposed[field] !== effective[field];
@@ -228,11 +239,17 @@ export async function runHardening(
       signal.throwIfAborted();
       if (auditError) notes.push(auditError);
       if (candidateAudit) measured.set(signature, { result: candidateResult, audit: candidateAudit });
-      const unresolvedGateIds = candidateAudit?.gates.filter((gate) => !gate.passed).map((gate) => gate.gateId);
+      const unresolvedGateIds = candidateAudit?.gates
+        .filter((gate) => gate.applicable !== false && !gate.passed)
+        .map((gate) => gate.gateId);
       const regressedGateIds = unresolvedGateIds?.filter((id) => protectedGateIds.includes(id)) ?? [];
-      const applied = candidateAudit !== null && regressedGateIds.length === 0;
+      const consistencyIssues = validateCrossStepConsistency(candidate.params, candidate.protocolSteps);
+      const applied = candidateAudit !== null && regressedGateIds.length === 0 && consistencyIssues.length === 0;
       repairFeedback = undefined;
-      if (regressedGateIds.length) {
+      if (consistencyIssues.length) {
+        notes.push(...consistencyIssues);
+        repairFeedback = `Cross-step consistency check failed: ${consistencyIssues.join(" ")} Update all stages so every step matches replicatesPerGroup=${candidate.params.replicatesPerGroup} and alphaThreshold=${candidate.params.alphaThreshold}.`.slice(0, 600);
+      } else if (regressedGateIds.length) {
         repairFeedback = `The last candidate lost passing gates: ${regressedGateIds.join(", ")}. Repair the accepted protocol included here and retain its safeguards.`.slice(0, 600);
         notes.push(repairFeedback);
       }
@@ -243,16 +260,16 @@ export async function runHardening(
       }
       const turn = { number, proposal, request: candidate, result: candidateResult, audit: candidateAudit,
         telemetry: repair.telemetry, auditTelemetry, notes, elapsedMs: Math.round(performance.now() - turnStarted),
-        applied, unresolvedGateIds, regressedGateIds };
+        applied, unresolvedGateIds, regressedGateIds, consistencyIssues };
       turns.push(turn);
       onTurn(turn);
-      if (meetsThresholds(result, audit, request.params)) {
+      if (applied && consistencyIssues.length === 0 && meetsThresholds(result, audit, request.params)) {
         return { baseline, turns, status: "verified", message: "This design meets all three modeled thresholds." };
       }
       if (
         infeasiblePowerCeiling !== null &&
         applied &&
-        request.params.replicatesPerGroup === 96 &&
+        request.params.replicatesPerGroup === maxN &&
         result.type1Error <= effectiveType1Ceiling(request.params.alphaThreshold) &&
         audit !== null &&
         audit.passRate >= hardeningThresholds.integrity
@@ -261,7 +278,7 @@ export async function runHardening(
           baseline,
           turns,
           status: "infeasible",
-          message: `Best achievable design reached: at n=96 under fixed effect, noise, and alpha, modeled power caps at ${(result.power * 100).toFixed(1)}% (<80% target). Type-I error and protocol integrity meet targets.`,
+          message: `Best achievable design reached: at n=${maxN} under fixed effect, noise, and alpha, modeled power caps at ${(result.power * 100).toFixed(1)}% (<80% target). Type-I error and protocol integrity meet targets.`,
         };
       }
       if (auditError) return { baseline, turns, status: "interrupted", message: auditError };

@@ -1,4 +1,5 @@
 import type { AuditRequest, AuditResult, SimulationResult, Telemetry } from "./contracts";
+import { validateCrossStepConsistency } from "./protocol-consistency";
 import {
   effectiveType1Ceiling,
   hardeningThresholds,
@@ -16,6 +17,10 @@ interface CertificateEvidence {
 }
 
 export function makeCertificate(evidence: CertificateEvidence) {
+  const consistencyIssues = validateCrossStepConsistency(
+    evidence.request.params,
+    evidence.request.protocolSteps,
+  );
   return {
     format: "falsifylab-verification-certificate",
     version: 1,
@@ -27,8 +32,10 @@ export function makeCertificate(evidence: CertificateEvidence) {
       maxType1Error: effectiveType1Ceiling(evidence.request.params.alphaThreshold),
       alphaThreshold: evidence.request.params.alphaThreshold,
     },
+    consistencyIssues,
     outcome: evidence.audit
-      ? meetsThresholds(evidence.result, evidence.audit, evidence.request.params)
+      ? consistencyIssues.length === 0 &&
+        meetsThresholds(evidence.result, evidence.audit, evidence.request.params)
         ? "modeled-thresholds-met"
         : "modeled-thresholds-unmet"
       : "simulation-only",

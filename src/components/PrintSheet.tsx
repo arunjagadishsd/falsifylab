@@ -10,7 +10,11 @@ import type {
   Telemetry,
 } from "@/lib/contracts";
 import type { WorkbenchModel } from "./workbench-model";
-import { getFinalHardenedTurn, makeHardeningSnapshot } from "./workbench-model";
+import {
+  getFinalHardenedTurn,
+  makeHardeningSnapshot,
+  summarizeAuditGates,
+} from "./workbench-model";
 import { buildComparisonRows } from "./verification-rows";
 import {
   STEP_DIFF_LABELS,
@@ -90,16 +94,24 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
   const gateLabelMap = new Map<GateId, string>();
   for (const gate of gateLiteList) gateLabelMap.set(gate.id, gate.label);
 
-  const auditResultMap = new Map<GateId, { passed: boolean; value: number }>();
+  const auditSummary = auditForPrint ? summarizeAuditGates(auditForPrint) : null;
+  const auditResultMap = new Map<GateId, { passed: boolean; value: number; applicable: boolean }>();
   if (auditForPrint) {
     for (const gate of auditForPrint.gates) {
-      auditResultMap.set(gate.gateId, { passed: gate.passed, value: gate.value });
+      auditResultMap.set(gate.gateId, {
+        passed: gate.passed,
+        value: gate.value,
+        applicable: gate.applicable !== false,
+      });
     }
   }
 
   const groupStats = GATE_GROUP_ORDER.map((group) => {
     const groupGates = gateLiteList.filter((gate) => gate.group === group);
-    const scored = groupGates.filter((gate) => auditResultMap.has(gate.id));
+    const scored = groupGates.filter((gate) => {
+      const entry = auditResultMap.get(gate.id);
+      return entry !== undefined && entry.applicable;
+    });
     const passed = scored.filter((gate) => auditResultMap.get(gate.id)?.passed).length;
     return { group, total: groupGates.length, scored: scored.length, passed };
   });
@@ -221,8 +233,10 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
         <h2>3 · Decision 2 integrity scores</h2>
         <p className="print-sub">
           Audit source: {auditSourceLabel}.{" "}
-          {auditForPrint
-            ? `Overall ${formatPercent(auditForPrint.passRate, 0)} (${auditForPrint.gates.filter((gate) => gate.passed).length}/${auditForPrint.gates.length} gates passing).`
+          {auditSummary
+            ? auditSummary.notApplicableGates > 0
+              ? `Overall ${formatPercent(auditSummary.passRate, 1)} (${auditSummary.passedGates}/${auditSummary.totalApplicable} applicable gates passed · ${auditSummary.failedGates} failed · ${auditSummary.notApplicableGates} N/A).`
+              : `Overall ${formatPercent(auditSummary.passRate, 1)} (${auditSummary.passedGates}/${auditSummary.totalApplicable} gates passed · ${auditSummary.failedGates} failed).`
             : "No gate pass rate is reported for the selected audit; missing audits are labelled, not scored as zero."}
         </p>
         <table className="print-table">

@@ -137,6 +137,8 @@ export const gateResultSchema = z.strictObject({
   value: z.number().min(0).max(3),
   confidence: z.number().min(0).max(1).nullable(),
   evidence: z.string().max(400).nullable(),
+  applicable: z.boolean().optional(),
+  source: z.enum(["deterministic", "model", "not_applicable"]).optional(),
 });
 export type GateResult = z.infer<typeof gateResultSchema>;
 export const auditResultSchema = z.strictObject({

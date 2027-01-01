@@ -41,21 +41,48 @@ export function buildComparisonRows(
 
   const beforeIntegrity = before
     ? before.integrity
-      ? `${formatPercent(before.integrity.passRate, 0)} (${before.integrity.passedGates}/${before.integrity.totalGates})`
+      ? `${formatPercent(before.integrity.passRate, 1)} (${before.integrity.passedGates}/${before.integrity.totalGates}${before.integrity.notApplicableGates > 0 ? ` · ${before.integrity.notApplicableGates} N/A` : ""})`
       : "Not audited"
     : "—";
   const afterIntegrity = after
     ? after.integrity
-      ? `${formatPercent(after.integrity.passRate, 0)} (${after.integrity.passedGates}/${after.integrity.totalGates})`
+      ? `${formatPercent(after.integrity.passRate, 1)} (${after.integrity.passedGates}/${after.integrity.totalGates}${after.integrity.notApplicableGates > 0 ? ` · ${after.integrity.notApplicableGates} N/A` : ""})`
       : "Not audited"
     : "—";
 
   const integrityDelta =
     before?.integrity && after?.integrity
-      ? formatSignedPercent(after.integrity.passRate - before.integrity.passRate, 0)
+      ? formatSignedPercent(after.integrity.passRate - before.integrity.passRate, 1)
+      : "—";
+
+  const sampleRatio =
+    before && after
+      ? after.params.replicatesPerGroup / Math.max(1, before.params.replicatesPerGroup)
+      : null;
+  const sampleDelta =
+    before && after
+      ? after.params.replicatesPerGroup - before.params.replicatesPerGroup
+      : null;
+  const sampleDeltaText =
+    sampleDelta !== null && sampleRatio !== null
+      ? `${sampleDelta >= 0 ? "+" : ""}${sampleDelta} (${sampleRatio.toFixed(2)}×)`
       : "—";
 
   return [
+    {
+      key: "sample-size",
+      label: "Sample size (n / group)",
+      target: "≤ budget",
+      before: before ? `${before.params.replicatesPerGroup}/group` : "—",
+      after: after ? `${after.params.replicatesPerGroup}/group` : "—",
+      delta: sampleDeltaText,
+      tone: after ? (sampleRatio !== null && sampleRatio > 2 ? "idle" : "ok") : "idle",
+      note: after
+        ? sampleRatio !== null && sampleRatio > 1
+          ? `Requires ${sampleRatio.toFixed(2)}× more samples per group`
+          : "No sample increase"
+        : "No hardened run yet",
+    },
     {
       key: "power",
       label: "Statistical power",

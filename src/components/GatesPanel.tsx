@@ -7,13 +7,14 @@ import {
   CircleX,
   ListFilter,
   LoaderCircle,
+  Minus,
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
 import { gateIdGroups } from "@/lib/contracts";
 import type { GateGroup, GateId, GateResult, IntegrityGate, Stage } from "@/lib/contracts";
 import type { WorkbenchModel } from "./workbench-model";
-import { PRIMARY_AUDIT_MODEL } from "./workbench-model";
+import { PRIMARY_AUDIT_MODEL, summarizeAuditGates } from "./workbench-model";
 import {
   ACTION_LABELS,
   GATE_GROUP_META,
@@ -118,30 +119,43 @@ export default function GatesPanel({
 
   const auditLoading = audit.status === "loading";
   const auditError = audit.status === "error" && audit.error ? audit.error : null;
-  const passedCount = audit.result
-    ? audit.result.gates.filter((gate) => gate.passed).length
-    : null;
-  const totalCount = audit.result ? audit.result.gates.length : TOTAL_GATE_COUNT;
+  const summary = audit.result ? summarizeAuditGates(audit.result) : null;
 
   const auditRole = formatModelRole(audit.telemetry?.modelId ?? null, PRIMARY_AUDIT_MODEL);
 
   function renderGateRow(gate: GateLite) {
     const result = resultById.get(gate.id);
+    const isNotApplicable = result?.applicable === false;
     const passed = result ? result.passed : null;
-    const statusClass = passed === null ? "pending" : passed ? "pass" : "fail";
-    const ariaState =
-      passed === null
+    const statusClass = isNotApplicable
+      ? "na"
+      : passed === null
+        ? "pending"
+        : passed
+          ? "pass"
+          : "fail";
+    const ariaState = isNotApplicable
+      ? "not applicable"
+      : passed === null
         ? auditLoading
           ? "auditing"
           : "not audited"
         : passed
           ? "passed"
           : "failed";
-    const valueText = result
-      ? gateValueLabel(result, gate.kind)
-      : auditLoading
-        ? "Auditing…"
-        : "—";
+    const valueText = isNotApplicable
+      ? "N/A"
+      : result
+        ? gateValueLabel(result, gate.kind)
+        : auditLoading
+          ? "Auditing…"
+          : "—";
+    const sourceLabel =
+      result?.source === "deterministic"
+        ? "Deterministic"
+        : result?.source === "model"
+          ? "Model rubric"
+          : null;
     const evidence = result?.evidence ?? null;
     const title = [
       gate.instruction,
@@ -160,7 +174,9 @@ export default function GatesPanel({
         title={title || undefined}
       >
         <span className="gate-status-icon" aria-hidden="true">
-          {passed === null ? (
+          {isNotApplicable ? (
+            <Minus size={14} />
+          ) : passed === null ? (
             auditLoading ? (
               <LoaderCircle size={14} className="spin" />
             ) : (
@@ -179,8 +195,17 @@ export default function GatesPanel({
           </div>
           <div className="gate-row-meta">
             <span className={`gate-state-text gate-state-${statusClass}`}>
-              {passed === null ? (auditLoading ? "Auditing" : "Not audited") : passed ? "Pass" : "Fail"}
+              {isNotApplicable
+                ? "N/A"
+                : passed === null
+                  ? auditLoading
+                    ? "Auditing"
+                    : "Not audited"
+                  : passed
+                    ? "Pass"
+                    : "Fail"}
             </span>
+            {sourceLabel ? <span className="gate-source-tag">{sourceLabel}</span> : null}
             <span className="gate-id">{gate.id}</span>
           </div>
           {filteredByStage && evidence ? (
@@ -209,11 +234,13 @@ export default function GatesPanel({
       <div className="audit-summary">
         <div className="audit-score">
           <span className="audit-score-value">
-            {audit.result ? formatPercent(audit.result.passRate, 0) : "—"}
+            {summary ? formatPercent(summary.passRate, 1) : "—"}
           </span>
           <span className="audit-score-label">
-            {audit.result
-              ? `${passedCount} / ${totalCount} gates passing`
+            {summary
+              ? summary.notApplicableGates > 0
+                ? `${summary.passedGates}/${summary.totalApplicable} applicable gates passed · ${summary.failedGates} failed · ${summary.notApplicableGates} N/A`
+                : `${summary.passedGates}/${summary.totalApplicable} gates passed · ${summary.failedGates} failed`
               : auditLoading
                 ? "Auditing 35 gates…"
                 : auditError

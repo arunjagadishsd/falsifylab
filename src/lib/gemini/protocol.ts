@@ -128,7 +128,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   attrition_margin_included: {
-    cue: "State planned N including attrition margin",
+    cue: "Attrition allowance: reserve planned dropout buffer within target N",
     mode: "planned-safeguard",
   },
   statistical_power_adequacy: {
@@ -184,11 +184,11 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   stopping_rule_prespecified: {
-    cue: "Prespecify fixed readout stopping rule/timepoint",
+    cue: "Stopping rule: fixed readout after all N replicates; no peeking",
     mode: "planned-safeguard",
   },
   outlier_criteria_prespecified: {
-    cue: "Prespecify objective outlier criteria",
+    cue: "Outlier rule: retain all points unless pre-run QC/hardware fault",
     mode: "planned-safeguard",
   },
   confounder_isolation_score: {
@@ -202,19 +202,19 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   missing_data_rule_stated: {
-    cue: "State prespecified missing-data rule",
+    cue: "Missing-data rule: complete-case QC-flagged set; no outcome drops",
     mode: "planned-safeguard",
   },
   raw_data_plan_stated: {
-    cue: "Retain/archive raw data with audit trail",
+    cue: "Raw-data plan: archive immutable raw files and script with checksums",
     mode: "planned-safeguard",
   },
   exclusion_logging_required: {
-    cue: "Log exclusions with reasons",
+    cue: "Exclusion log: record ID, timestamp, and pre-unblinding QC reason",
     mode: "planned-safeguard",
   },
   units_normalized: {
-    cue: "Define normalized units per endpoint",
+    cue: "Normalized units: express endpoint in explicit reference-scaled units",
     mode: "planned-safeguard",
   },
   replicate_nesting_respected: {
@@ -513,7 +513,7 @@ function buildGemmaHardenInput(
   const fixedLines = [
     "task: Harden preclinical methodology; return schema JSON only.",
     `exp: ${request.presetId}`,
-    "rules: keep effect/noise fixed; never loosen alpha; retain stable step IDs; audit-relevant commitments first; edit only failing-gate stages; never invent reagent records, IDs, justifications, or actions.",
+    "rules: keep effect/noise fixed; never loosen alpha; retain stable step IDs; audit-relevant commitments first; edit only failing-gate stages; concrete rules; sync n across stages; never invent reagent records, IDs, justifications, or actions.",
     `metrics_user_context_only: power=${request.metrics.power}, type1=${request.metrics.type1Error}`,
     `params: ${formatCompactParams(request.params)}`,
     `failing: ${feedback.failingGateIds.length > 0 ? feedback.failingGateIds.join(",") : "(none)"}`,
@@ -642,6 +642,8 @@ function buildFullHardenInput(
     "Write safeguards as planned protocol commitments (imperative or future tense). Never claim an action, verification, calculation, or record was already performed or exists unless it appears in the source or is explicitly supplied in repairFeedback.",
     `The integrity audit reads only preset, params, and stage texts joined per stage, keeping at most ${stageBudgetBytes} UTF-8 bytes per stage (unused stage space may be redistributed within the same ${MAX_AUDIT_INPUT_BYTES}-byte cap). Keep each stage's essential clauses within the first ${stageBudgetBytes} bytes and omit filler; overflow is truncated.`,
     "Keep simulationSpec consistent with the declared safeguards and these constraints.",
+    "Never write meta-instructions like 'Prespecify objective outlier criteria' or 'State missing-data rule'; write the actual concrete operational rule (e.g., fixed readout after all planned N replicates with no peeking; retain all readings unless pre-run QC/hardware fault is logged; complete-case analysis without outcome-dependent drops).",
+    "CROSS-STEP CONSISTENCY: Whenever simulationSpec.replicatesPerGroup changes, update EVERY stage (including prep, layout, treatment, readout, and analysis) that mentions a per-group sample count so no step retains the old baseline n (even if that stage is listed in unchangedStages).",
   ];
   if (request.stepPatch) {
     constraints.push("For this follow-up, protocolSteps is a patch. Return only changed or new steps with stable IDs. Omitted IDs remain unchanged. If nothing changes, return one keep step.");

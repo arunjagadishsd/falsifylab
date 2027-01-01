@@ -160,7 +160,144 @@ describe("reconcileAuditGates", () => {
 
     for (const bioGate of NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS) {
       expect(byId.get(bioGate)?.passed).toBe(false);
+      expect(byId.get(bioGate)?.applicable).toBe(false);
+      expect(byId.get(bioGate)?.source).toBe("not_applicable");
       expect(byId.get(bioGate)?.evidence).toContain("Not applicable to non-biological protocol");
     }
+  });
+
+  it("rejects bare imperative promise placeholders even when the model awards 99% confidence", () => {
+    const modelPassAudit: AuditResult = {
+      passRate: 1,
+      gates: gateIds.map((gateId) => ({
+        gateId,
+        passed: true,
+        value: 0.99,
+        confidence: 0.99,
+        evidence: null,
+      })),
+    };
+    const promiseRequest: AuditRequest = {
+      presetId: "custom",
+      params: {
+        ...presets[0].params,
+        replicatesPerGroup: 61,
+        alphaThreshold: 0.01,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: true,
+        multipleTestingCorrection: "none",
+      },
+      protocolSteps: [
+        {
+          stepId: "s1",
+          stage: "analysis",
+          action: "modify",
+          hardenedText:
+            "Prespecify objective outlier criteria. State prespecified missing-data rule. Prespecify fixed readout stopping rule/timepoint.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+
+    const reconciled = reconcileAuditGates(modelPassAudit, promiseRequest);
+    const byId = new Map(reconciled.gates.map((gate) => [gate.gateId, gate]));
+
+    expect(byId.get("outlier_criteria_prespecified")?.passed).toBe(false);
+    expect(byId.get("outlier_criteria_prespecified")?.evidence).toContain("Placeholder instruction only");
+    expect(byId.get("missing_data_rule_stated")?.passed).toBe(false);
+    expect(byId.get("missing_data_rule_stated")?.evidence).toContain("Placeholder instruction only");
+    expect(byId.get("stopping_rule_prespecified")?.passed).toBe(false);
+    expect(byId.get("stopping_rule_prespecified")?.evidence).toContain("Placeholder instruction only");
+  });
+
+  it("passes concrete operational rules with deterministic quoted evidence", () => {
+    const concreteRequest: AuditRequest = {
+      presetId: "custom",
+      params: {
+        ...presets[0].params,
+        replicatesPerGroup: 61,
+        alphaThreshold: 0.01,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: true,
+        multipleTestingCorrection: "none",
+      },
+      protocolSteps: [
+        {
+          stepId: "s1",
+          stage: "readout",
+          action: "modify",
+          hardenedText:
+            "Stopping rule: fixed readout after all 61 replicates; no peeking. Outlier rule: retain all points unless pre-run QC/hardware fault.",
+          mitigatesGateIds: [],
+        },
+        {
+          stepId: "s2",
+          stage: "analysis",
+          action: "modify",
+          hardenedText:
+            "Missing-data rule: complete-case QC-flagged set; no outcome drops. Raw-data plan: archive immutable raw files and script with checksums.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+
+    const reconciled = reconcileAuditGates(emptyAudit(), concreteRequest);
+    const byId = new Map(reconciled.gates.map((gate) => [gate.gateId, gate]));
+
+    expect(byId.get("stopping_rule_prespecified")?.passed).toBe(true);
+    expect(byId.get("stopping_rule_prespecified")?.source).toBe("deterministic");
+    expect(byId.get("outlier_criteria_prespecified")?.passed).toBe(true);
+    expect(byId.get("outlier_criteria_prespecified")?.source).toBe("deterministic");
+    expect(byId.get("missing_data_rule_stated")?.passed).toBe(true);
+    expect(byId.get("missing_data_rule_stated")?.source).toBe("deterministic");
+    expect(byId.get("raw_data_plan_stated")?.passed).toBe(true);
+    expect(byId.get("raw_data_plan_stated")?.source).toBe("deterministic");
+  });
+
+  it("rejects ungrounded model passes deterministically when protocol text omits evidence", () => {
+    const modelPassAudit: AuditResult = {
+      passRate: 1,
+      gates: gateIds.map((gateId) => ({
+        gateId,
+        passed: true,
+        value: 0.9,
+        confidence: 0.9,
+        evidence: null,
+      })),
+    };
+    const bareQuartz: AuditRequest = {
+      presetId: "custom",
+      params: {
+        ...presets[0].params,
+        replicatesPerGroup: 17,
+        assumedEffectSize: 0.65,
+        alphaThreshold: 0.01,
+        randomizedLayout: false,
+        blockedByBatch: false,
+        excludeEdgeWells: false,
+        multipleTestingCorrection: "none",
+      },
+      protocolSteps: [
+        {
+          stepId: "q1",
+          stage: "layout",
+          action: "keep",
+          hardenedText: "Measure 17 quartz standards per group at optical wavelength.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+
+    const run1 = reconcileAuditGates(modelPassAudit, bareQuartz);
+    const run2 = reconcileAuditGates(emptyAudit(), bareQuartz);
+    const noul1 = run1.gates.filter((g) => g.source === "deterministic" && g.passed).map((g) => g.gateId);
+    const noul2 = run2.gates.filter((g) => g.source === "deterministic" && g.passed).map((g) => g.gateId);
+    expect(noul1).toEqual(noul2);
+    expect(run1.gates.find((g) => g.gateId === "stopping_rule_prespecified")?.passed).toBe(false);
+    expect(run1.gates.find((g) => g.gateId === "stopping_rule_prespecified")?.evidence).toContain(
+      "ungrounded model pass rejected",
+    );
   });
 });

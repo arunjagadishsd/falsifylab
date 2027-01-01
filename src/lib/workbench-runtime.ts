@@ -75,6 +75,13 @@ export function useWorkbenchRuntime() {
   const [currentTurns, setCurrentTurns] = useState<ProtocolTurn[]>([]);
   const [pendingBaseline, setPendingBaseline] = useState<HardeningHistory["baseline"] | null>(null);
   const [progress, setProgress] = useState<HardeningProgress | null>(null);
+  const [maxSampleBudget, setMaxSampleBudgetState] = useState(96);
+  const [auditLastRunAt, setAuditLastRunAt] = useState<number | null>(null);
+  const [hardeningStartedAt, setHardeningStartedAt] = useState<number | null>(null);
+  const [hardeningFinishedAt, setHardeningFinishedAt] = useState<number | null>(null);
+  const [compileLastRunAt, setCompileLastRunAt] = useState<number | null>(null);
+  const [lastExportedAt, setLastExportedAt] = useState<number | null>(null);
+  const [serviceCheckedAt, setServiceCheckedAt] = useState<number | null>(null);
   const activeAction = useRef<AbortController | null>(null);
   const latestSimulation = useRef<SimulationState | null>(null);
   const latestAudit = useRef<Assessment | null>(null);
@@ -87,10 +94,16 @@ export function useWorkbenchRuntime() {
       .then((response) => response.ok ? response.json() : null)
       .then((data: unknown) => {
         if (controller.signal.aborted) return;
+        setServiceCheckedAt(Date.now());
         if (data && typeof data === "object" && "configured" in data && typeof data.configured === "boolean") {
           setAvailability(data.configured ? "configured" : "unconfigured");
         } else setAvailability("unknown");
-      }).catch(() => { if (!controller.signal.aborted) setAvailability("unknown"); });
+      }).catch(() => {
+        if (!controller.signal.aborted) {
+          setServiceCheckedAt(Date.now());
+          setAvailability("unknown");
+        }
+      });
     return () => controller.abort();
   }, [healthRevision]);
 
@@ -129,6 +142,7 @@ export function useWorkbenchRuntime() {
       if (controller.signal.aborted) return;
       latestAudit.current = next;
       setAssessment(next);
+      if (next.result) setAuditLastRunAt(Date.now());
     }, 550);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [request, availability, auditRevision, busy]);
@@ -164,6 +178,11 @@ export function useWorkbenchRuntime() {
     }));
   }
 
+  function setMaxSampleBudget(next: number) {
+    if (activeAction.current || !Number.isFinite(next)) return;
+    setMaxSampleBudgetState(Math.min(96, Math.max(4, Math.round(next))));
+  }
+
   function refreshAudit() {
     if (activeAction.current) return;
     latestAudit.current = null;
@@ -195,6 +214,7 @@ export function useWorkbenchRuntime() {
       }
       const compiled = response.data;
       clearOutput();
+      setCompileLastRunAt(Date.now());
       setDesign({
         request: { presetId: "custom", params: compiled.simulationSpec, protocolSteps: compiled.protocolSteps },
         title: "Custom Methods",
@@ -223,6 +243,8 @@ export function useWorkbenchRuntime() {
     activeAction.current = controller;
     clearOutput();
     setBusy("harden");
+    setHardeningStartedAt(Date.now());
+    setHardeningFinishedAt(null);
     const baseline = { request, result: currentSimulation.result, audit: currentAudit?.result ?? null };
     const completed: ProtocolTurn[] = [];
     setPendingBaseline(baseline);
@@ -237,6 +259,7 @@ export function useWorkbenchRuntime() {
           setCurrentTurns([...completed]);
         },
         (next) => setProgress(next),
+        { maxReplicatesPerGroup: maxSampleBudget },
       );
     } catch (error) {
       outcome = controller.signal.aborted
@@ -251,9 +274,11 @@ export function useWorkbenchRuntime() {
       latestAudit.current = reviewed;
       setSimulation(finished);
       setAssessment(reviewed);
+      if (accepted.audit) setAuditLastRunAt(Date.now());
       setDesign({ ...design, request: accepted.request, description: accepted.proposal.summary, flaws: accepted.proposal.residualRisks });
     }
     setHistory(outcome);
+    setHardeningFinishedAt(Date.now());
     setPendingBaseline(null);
     setProgress(null);
     activeAction.current = null;
@@ -272,6 +297,7 @@ export function useWorkbenchRuntime() {
         history,
       });
       setDownloaded({ filename, error: null });
+      setLastExportedAt(Date.now());
     } catch (error) {
       setDownloaded({ filename: null, error: workbenchError(error, "The certificate could not be downloaded.") });
     }
@@ -295,8 +321,16 @@ export function useWorkbenchRuntime() {
     pendingBaseline,
     progress,
     turns: currentTurns,
+    maxSampleBudget,
+    auditLastRunAt,
+    hardeningStartedAt,
+    hardeningFinishedAt,
+    compileLastRunAt,
+    lastExportedAt,
+    serviceCheckedAt,
     selectPreset,
     changeParams,
+    setMaxSampleBudget,
     compile,
     harden,
     stopHardening: () => { if (busy === "harden") activeAction.current?.abort(); },
