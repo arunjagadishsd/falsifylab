@@ -321,9 +321,13 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
                       ? `Error${turn.error ? `: ${turn.error}` : ""}`
                       : turn.status === "running"
                         ? "Running"
-                        : turn.convergence?.converged
-                          ? "Converged"
-                          : "Targets not all met"}
+                        : turn.status === "rejected"
+                          ? turn.duplicate
+                            ? "Duplicate — not applied"
+                            : "Not applied — passing gates lost"
+                          : turn.convergence?.converged
+                            ? "Converged"
+                            : "Targets not all met"}
                   </td>
                   <td className="print-mono-break">{turn.interactionId ?? "—"}</td>
                 </tr>

@@ -502,6 +502,7 @@ function buildGemmaHardenInput(
     `params: ${formatCompactParams(request.params)}`,
     `failing: ${feedback.failingGateIds.length > 0 ? feedback.failingGateIds.join(",") : "(none)"}`,
   ];
+  if (request.stepPatch) fixedLines.push("Follow-up: return changed steps only. Omitted IDs stay. If no change, return one keep step.");
   if (validationError) {
     const clipped = truncateUtf8(validationError, 220, "…");
     fixedLines.push(`correction: previous JSON invalid (${clipped}); return corrected JSON only.`);
@@ -585,6 +586,7 @@ function buildFullHardenInput(
       group: gate?.group,
       label: gate?.label,
       cue: brief.cue,
+      passingCriterion: gate?.kind === "noul" ? gate.trueDescription : gate?.scoreCriteria.slice(2),
       detail: brief.detail,
       evidence: brief.mode,
     };
@@ -610,12 +612,17 @@ function buildFullHardenInput(
     "Retain stable stepId values for kept or modified steps.",
     "Put concise audit-relevant commitments first in each stage's hardenedText so the compact audit context has room for evidence.",
     "Do not invent reagent records or power justifications that are absent from the source; report them as missing or proposed in residualRisks.",
-    "Make targeted minimal diffs: modify or insert steps only in stages listed in stageRepairPlan. Copy every step in unchangedStages verbatim (action \"keep\", same stepId, hardenedText, and mitigatesGateIds) instead of rewriting passing stages.",
+    request.stepPatch
+      ? "Apply a targeted diff. Edit stages in stageRepairPlan and use stable step IDs."
+      : "Make targeted minimal diffs: modify or insert steps only in stages listed in stageRepairPlan. Copy every step in unchangedStages verbatim (action \"keep\", same stepId, hardenedText, and mitigatesGateIds) instead of rewriting passing stages.",
     "For each failing gate, use its explicit detail field truthfully and start the stage's hardenedText with the compactClauses wording (or equally compact keywords) so the claims survive truncation. Set mitigatesGateIds to include every failing gate the step addresses.",
     "Write safeguards as planned protocol commitments (imperative or future tense). Never claim an action, verification, calculation, or record was already performed or exists unless it appears in the source or is explicitly supplied in repairFeedback.",
     `The integrity audit reads only preset, params, and stage texts joined per stage, keeping at most ${stageBudgetBytes} UTF-8 bytes per stage (unused stage space may be redistributed within the same ${MAX_AUDIT_INPUT_BYTES}-byte cap). Keep each stage's essential clauses within the first ${stageBudgetBytes} bytes and omit filler; overflow is truncated.`,
     "Keep simulationSpec consistent with the declared safeguards and these constraints.",
   ];
+  if (request.stepPatch) {
+    constraints.push("For this follow-up, protocolSteps is a patch. Return only changed or new steps with stable IDs. Omitted IDs remain unchanged. If nothing changes, return one keep step.");
+  }
   if (feedback.protectedGateIds.length > 0) {
     constraints.push(
       `Protected gates are already passing (${feedback.protectedGateIds.join(", ")}): preserve their existing commitments and step evidence; do not remove or weaken them while repairing failing gates.`,

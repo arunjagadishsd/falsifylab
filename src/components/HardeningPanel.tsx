@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import type { IntegrityGate, ProtocolStep } from "@/lib/contracts";
 import type {
+  HardeningProgressView,
   HardeningSnapshot,
+  HardeningStage,
   HardeningTurnView,
   TurnConvergence,
   WorkbenchModel,
@@ -41,6 +43,91 @@ const TONE_ICON: Record<Tone, typeof Check> = {
   idle: Minus,
   pending: CircleDashed,
 };
+
+const HARDENING_STAGES: readonly { id: HardeningStage; label: string; detail: string }[] = [
+  { id: "auditing", label: "Auditing", detail: "35-gate Decision 2 audit" },
+  { id: "repairing", label: "Repairing", detail: "Model protocol proposal" },
+  { id: "simulating", label: "Simulating", detail: "10,000-trial re-run" },
+  { id: "verifying", label: "Verifying", detail: "Gate re-audit & targets" },
+];
+
+type StageState = "done" | "active" | "pending" | "unavailable";
+
+const STAGE_STATE_LABEL: Record<StageState, string> = {
+  done: "Done",
+  active: "In progress",
+  pending: "Queued",
+  unavailable: "Not audited",
+};
+
+function StageTrack({
+  progress,
+  baseline,
+  turns,
+}: {
+  progress: HardeningProgressView | null;
+  baseline: HardeningSnapshot | null;
+  turns: readonly HardeningTurnView[];
+}) {
+  const runningTurn = turns.find((turn) => turn.status === "running")?.turn ?? null;
+  const progressBelongs =
+    progress !== null && runningTurn !== null && progress.turn === runningTurn;
+  const activeIndex = progressBelongs
+    ? HARDENING_STAGES.findIndex((stage) => stage.id === progress.stage)
+    : -1;
+  const auditObserved =
+    baseline?.integrity != null || turns.some((turn) => turn.gateAudit !== null);
+
+  return (
+    <ol className="stage-track" aria-label="Hardening stages in progress">
+      {HARDENING_STAGES.map((stage, index) => {
+        let state: StageState;
+        if (stage.id === "auditing") {
+          state =
+            activeIndex === 0
+              ? "active"
+              : auditObserved
+                ? "done"
+                : activeIndex > 0
+                  ? "unavailable"
+                  : "pending";
+        } else if (activeIndex === -1) {
+          state = "pending";
+        } else if (index < activeIndex) {
+          state = "done";
+        } else if (index === activeIndex) {
+          state = "active";
+        } else {
+          state = "pending";
+        }
+        return (
+          <li
+            key={stage.id}
+            className={`stage-item stage-${state}`}
+            aria-current={state === "active" ? "step" : undefined}
+          >
+            <span className="stage-marker" aria-hidden="true">
+              {state === "done" ? (
+                <Check size={11} strokeWidth={2.4} />
+              ) : state === "active" ? (
+                <LoaderCircle size={11} className="spin" />
+              ) : state === "unavailable" ? (
+                <Minus size={11} strokeWidth={2.4} />
+              ) : (
+                index + 1
+              )}
+            </span>
+            <span className="stage-copy">
+              <span className="stage-label">{stage.label}</span>
+              <span className="stage-detail">{stage.detail}</span>
+              <span className="sr-only"> — {STAGE_STATE_LABEL[state]}</span>
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
 interface TargetChipProps {
   label: string;
@@ -200,8 +287,16 @@ function TurnCard({ turn, gates }: { turn: HardeningTurnView; gates: readonly In
   const role = formatModelRole(turn.modelId, PRIMARY_HARDEN_MODEL);
   const changedSteps = turn.protocolSteps.filter((step) => step.action !== "keep").length;
   const canShowDetails = turn.protocolSteps.length > 0 || turn.residualRisks.length > 0;
-  const converged = turn.convergence?.converged === true;
+  const converged = turn.status === "verified" && turn.convergence?.converged === true;
   const auditUnavailable = turn.after !== null && turn.after.integrity === null;
+  const gateLabels = new Map<string, string>();
+  for (const gate of gates) gateLabels.set(gate.id, gate.label);
+  const unresolvedLabels = turn.unresolvedGateIds.map(
+    (gateId) => gateLabels.get(gateId) ?? formatGateId(gateId),
+  );
+  const regressedLabels = turn.regressedGateIds.map(
+    (gateId) => gateLabels.get(gateId) ?? formatGateId(gateId),
+  );
 
   const statusChip = (() => {
     switch (turn.status) {
@@ -216,10 +311,26 @@ function TurnCard({ turn, gates }: { turn: HardeningTurnView; gates: readonly In
         return <span className="chip chip-cobalt">Verified</span>;
       case "failed":
         return <span className="chip chip-coral">Targets short</span>;
+      case "rejected":
+        return (
+          <span className="chip chip-coral">
+            {turn.duplicate ? "Duplicate — not applied" : "Not applied"}
+          </span>
+        );
       case "error":
         return <span className="chip chip-coral">Error</span>;
     }
   })();
+
+  const outcomeChip = converged
+    ? "Converged — targets met"
+    : auditUnavailable
+      ? "Audit unavailable — integrity not scored"
+      : turn.duplicate
+        ? "Repeated a measured design"
+        : !turn.applied
+          ? "Passing gates lost — not applied"
+          : "Targets not all met";
 
   return (
     <article className={`turn-card turn-${turn.status}`} aria-label={`Hardening turn ${turn.turn}`}>
@@ -229,11 +340,7 @@ function TurnCard({ turn, gates }: { turn: HardeningTurnView; gates: readonly In
           {statusChip}
           {turn.status !== "running" && !turn.error ? (
             <span className={`chip ${converged ? "chip-cobalt" : auditUnavailable ? "chip-warn" : "chip-quiet"}`}>
-              {converged
-                ? "Converged — targets met"
-                : auditUnavailable
-                  ? "Audit unavailable — integrity not scored"
-                  : "Targets not all met"}
+              {outcomeChip}
             </span>
           ) : null}
         </div>
@@ -292,6 +399,29 @@ function TurnCard({ turn, gates }: { turn: HardeningTurnView; gates: readonly In
             <li key={index}>{note}</li>
           ))}
         </ul>
+      ) : null}
+
+      {turn.status !== "running" && unresolvedLabels.length > 0 ? (
+        <div className="turn-unresolved">
+          <span className="eyebrow eyebrow-coral">
+            Unresolved gates · {unresolvedLabels.length}
+          </span>
+          <ul className="unresolved-gate-list" aria-label={`Unresolved gates after turn ${turn.turn}`}>
+            {unresolvedLabels.map((label, index) => (
+              <li key={`${turn.unresolvedGateIds[index]}-${index}`}>{label}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {turn.status !== "running" && regressedLabels.length > 0 ? (
+        <div className="turn-regressed" role="note">
+          <TriangleAlert size={12} aria-hidden="true" />
+          <span>
+            Passing gates lost in this candidate: {regressedLabels.join(" · ")}. The accepted protocol
+            was kept unchanged.
+          </span>
+        </div>
       ) : null}
 
       {canShowDetails ? (
@@ -359,6 +489,8 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
           };
         case "failed":
           return { state: "warn", label: "Targets short" };
+        case "rejected":
+          return { state: "warn", label: turn.duplicate ? "Duplicate" : "Not applied" };
         case "error":
           return { state: "error", label: "Error" };
       }
@@ -456,6 +588,14 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
           ) : null}
         </div>
       </div>
+
+      {running ? (
+        <StageTrack
+          progress={hardening.progress}
+          baseline={baseline}
+          turns={turns}
+        />
+      ) : null}
 
       <ol className="turn-rail" aria-label={`Hardening turns, maximum ${HARDENING_MAX_TURNS}`}>
         {Array.from({ length: HARDENING_MAX_TURNS }, (_, index) => {

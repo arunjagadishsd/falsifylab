@@ -2,7 +2,7 @@
 
 import {
   evaluateConvergence, HARDENING_MAX_TURNS, makeHardeningSnapshot,
-  type HardeningTurnView, type WorkbenchModel,
+  type HardeningSnapshot, type HardeningTurnView, type WorkbenchModel,
 } from "@/components/workbench-model";
 import type { IntegrityGate, SimulationParams } from "./contracts";
 import { presets } from "./presets";
@@ -19,14 +19,22 @@ export function useWorkbenchViewModel(gates: readonly IntegrityGate[]): Workbenc
     ? "Add a server Gemini API key to use this action."
     : "Gemini configuration could not be confirmed.";
   const latest = runtime.turns.at(-1);
-  const turns: HardeningTurnView[] = runtime.turns.map((turn, index) => {
-    const prior = runtime.turns[index - 1];
-    const before = prior ? makeHardeningSnapshot(prior.request.params, prior.result, prior.audit) : baseline!;
+  const completed = runtime.turns.reduce<{
+    turns: HardeningTurnView[];
+    accepted: HardeningSnapshot | null;
+  }>((state, turn) => {
     const after = makeHardeningSnapshot(turn.request.params, turn.result, turn.audit);
+    const before = state.accepted ?? after;
     const convergence = evaluateConvergence(after);
-    return {
+    const duplicate = Boolean(turn.duplicate);
+    const applied = turn.applied !== false;
+    const rejected = duplicate || !applied;
+    const status: HardeningTurnView["status"] = rejected
+      ? "rejected"
+      : convergence.converged ? "verified" : "failed";
+    const view: HardeningTurnView = {
       turn: turn.number as HardeningTurnView["turn"],
-      status: convergence.converged ? "verified" : "failed",
+      status,
       summary: turn.proposal.summary,
       turnRationale: turn.proposal.turnRationale,
       modelId: turn.telemetry.modelId,
@@ -41,16 +49,26 @@ export function useWorkbenchViewModel(gates: readonly IntegrityGate[]): Workbenc
       protocolSteps: turn.proposal.protocolSteps,
       residualRisks: turn.proposal.residualRisks,
       convergence,
+      unresolvedGateIds: turn.unresolvedGateIds ?? [],
+      regressedGateIds: turn.regressedGateIds ?? [],
+      applied: applied && !duplicate,
+      duplicate,
       notes: turn.notes,
       error: null,
     };
-  });
+    return {
+      turns: [...state.turns, view],
+      accepted: applied && !duplicate ? after : state.accepted,
+    };
+  }, { turns: [], accepted: baseline });
+  const turns: HardeningTurnView[] = completed.turns;
   const last = turns.at(-1);
-  if (busy === "harden" && baseline && turns.length < HARDENING_MAX_TURNS && !last?.convergence?.converged) {
+  if (busy === "harden" && baseline && turns.length < HARDENING_MAX_TURNS && last?.status !== "verified") {
     turns.push({
       turn: (turns.length + 1) as HardeningTurnView["turn"], status: "running",
-      before: last?.after ?? baseline, after: null, gateAudit: null, params: null, protocolSteps: [], residualRisks: [],
-      convergence: null, summary: null, turnRationale: null, notes: [], error: null,
+      before: completed.accepted ?? baseline, after: null, gateAudit: null, params: null, protocolSteps: [], residualRisks: [],
+      convergence: null, unresolvedGateIds: [], regressedGateIds: [], applied: false, duplicate: false,
+      summary: null, turnRationale: null, notes: [], error: null,
       modelId: null, latencyMs: null, outputTokens: null, cacheStatus: null, interactionId: null,
     });
   }
@@ -101,6 +119,7 @@ export function useWorkbenchViewModel(gates: readonly IntegrityGate[]): Workbenc
       maxTurns: HARDENING_MAX_TURNS,
       turns,
       baseline,
+      progress: runtime.progress ?? null,
       error: history?.status === "interrupted" ? history.message : null,
       stopReason: history?.message ?? null,
       canStart: aiAvailable && result !== null && !busy,

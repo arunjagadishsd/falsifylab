@@ -41,7 +41,7 @@ flowchart LR
 
 - `POST /api/audit-integrity` uses the Decisions API and `gemini-decision-2` to evaluate 35 gates for randomization, power, controls, confounders, and data hygiene.
 - `POST /api/compile-methods` turns Methods prose into a bounded simulation spec and a structured protocol. `POST /api/harden-protocol` proposes methodological revisions in the same response shape. Both use server-side `@google/genai` at the `v1beta` endpoint.
-- The reasoning cascade uses `gemini-helium`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite`, `gemma-4-31b-it`, and `gemma-4-26b-a4b-it` in that order. The first three support stored Gemini interactions. The hosted Gemma path is stateless.
+- Reasoning starts with low-thinking `gemini-4-hydrogen`. Hardening prefers the previous model when a browser-bound continuation is available. Eligible fallback models are `gemini-helium`, `gemini-3.5-flash-lite`, `gemma-4-31b-it`, and `gemma-4-26b-a4b-it`. Hosted Gemma is stateless.
 - The browser checks each proposal with another 10,000-trial simulation and requests a fresh audit. A design meets the workbench thresholds at Power ≥80%, Type-I ≤5%, and integrity pass rate ≥90%. The loop stops at three proposals or an interrupted verification. Effect size and stress assumptions stay fixed across the comparison. Alpha can become stricter.
 - The audit cache is local to each server process. Model, latency, token counts, cache state, and interaction IDs come from observed responses. Unavailable measurements remain blank or null.
 
@@ -110,7 +110,7 @@ See [Vercel deployment commands](https://vercel.com/docs/projects/deploy-from-cl
 
 ## Verified and pending
 
-All 17 acceptance items have local verification evidence. The live run compiled Methods through Helium and completed three Hydrogen hardening turns. The final proposal met the Power and Type-I targets and finished at 27/35 integrity gates, below the 90% target.
+See the verification report for the original and optimized live hardening runs, the gate-by-gate diagnosis, and the current regression results.
 
 The live production preset-cache run coalesced 20 first requests into one Decision 2 call. Hosted deployment, distributed cache performance, and live throughput for unique concurrent reasoning requests remain pending.
 

@@ -15,7 +15,7 @@ export function makeCertificate(evidence: CertificateEvidence) {
     format: "falsifylab-verification-certificate",
     version: 1,
     issuedAt: new Date().toISOString(),
-    scope: "Scenario-specific Monte Carlo estimates and, when available, AI judgments about documented methodology. Experimental validity requires empirical evidence.",
+    scope: "Scenario-specific Monte Carlo estimates and AI judgments about documented methodology when available. Proposed safeguards describe procedures for a future study. Experimental validity requires empirical evidence.",
     criteria: hardeningThresholds,
     outcome: evidence.audit
       ? meetsThresholds(evidence.result, evidence.audit) ? "modeled-thresholds-met" : "modeled-thresholds-unmet"

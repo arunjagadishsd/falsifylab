@@ -2098,6 +2098,104 @@ button:disabled {
   color: var(--ink-faint);
 }
 
+.stage-track {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 0;
+}
+
+.stage-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 7px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: #f6f0e4;
+}
+
+.stage-marker {
+  flex-shrink: 0;
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid var(--rule-strong);
+  background: var(--instrument);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 600;
+  color: var(--ink-faint);
+}
+
+.stage-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.stage-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.stage-detail {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  line-height: 1.35;
+  color: var(--ink-faint);
+}
+
+.stage-done {
+  border-color: rgba(28, 78, 216, 0.26);
+  background: #f2f6fd;
+}
+
+.stage-done .stage-marker {
+  background: var(--cobalt);
+  border-color: var(--cobalt-deep);
+  color: #fff;
+}
+
+.stage-active {
+  border-color: var(--cobalt);
+  background: var(--instrument);
+}
+
+.stage-active .stage-marker {
+  border-color: var(--cobalt);
+  color: var(--cobalt-deep);
+}
+
+.stage-active .stage-label {
+  color: var(--cobalt-deep);
+}
+
+.stage-pending {
+  opacity: 0.62;
+}
+
+.stage-unavailable {
+  border-style: dashed;
+  background: transparent;
+}
+
+.stage-unavailable .stage-marker {
+  color: var(--amber-deep);
+  border-color: rgba(185, 121, 26, 0.4);
+}
+
+.stage-unavailable .stage-label {
+  color: var(--amber-deep);
+}
+
 .turn-rail {
   list-style: none;
   display: grid;
@@ -2277,6 +2375,7 @@ button:disabled {
 }
 
 .turn-card.turn-failed,
+.turn-card.turn-rejected,
 .turn-card.turn-error {
   border-left-color: var(--coral);
 }
@@ -2477,6 +2576,50 @@ button:disabled {
   font-size: 10px;
   line-height: 1.45;
   color: var(--amber-deep);
+}
+
+.turn-unresolved {
+  padding: 7px 8px;
+  border: 1px solid rgba(209, 73, 47, 0.24);
+  border-radius: var(--radius-sm);
+  background: #fbf1ee;
+}
+
+.unresolved-gate-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 5px;
+  margin: 5px 0 0;
+  padding: 0;
+}
+
+.unresolved-gate-list li {
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: #f3ddd7;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  line-height: 1.5;
+  color: var(--coral-deep);
+}
+
+.turn-regressed {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--coral-tint);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--coral-deep);
+}
+
+.turn-regressed svg {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .turn-details {
@@ -3526,6 +3669,10 @@ button:disabled {
   .plate-grid {
     gap: 3px;
     grid-template-columns: 12px repeat(12, minmax(0, 1fr));
+  }
+
+  .stage-track {
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   }
 
   .turn-rail {

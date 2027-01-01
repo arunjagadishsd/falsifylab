@@ -78,8 +78,8 @@ function collectStageText(protocolSteps: ProtocolStep[], stage: string): string 
 /**
  * Compact causal-driver and protocol delta text. The UTF-8 byte length is
  * bounded to <= 800, which conservatively bounds input tokens at <= 800 even
- * for byte-level tokenizers. The remaining budget is spread evenly across all
- * five stages and every truncation is marked.
+ * for byte-level tokenizers. Each stage gets a share, then shorter stages lend
+ * their unused space to stages that still have evidence. Truncation is marked.
  */
 export function buildDecisionContextText(request: AuditRequest): string {
   const header = `preset=${request.presetId}`;
@@ -93,9 +93,22 @@ export function buildDecisionContextText(request: AuditRequest): string {
 
   const available = Math.max(0, MAX_AUDIT_INPUT_BYTES - fixedBytes);
   const perStageBudget = Math.floor(available / stages.length);
+  const contents = stages.map((stage) => collectStageText(request.protocolSteps, stage) || "(none)");
+  const lengths = contents.map(utf8ByteLength);
+  const budgets = lengths.map((length) => Math.min(length, perStageBudget));
+  let remaining = available - budgets.reduce((a, b) => a + b, 0);
+  while (remaining > 0) {
+    const incomplete = lengths.map((length, i) => i).filter((i) => lengths[i] > budgets[i]);
+    if (!incomplete.length) break;
+    const share = Math.max(1, Math.floor(remaining / incomplete.length));
+    for (const i of incomplete) {
+      const extra = Math.min(remaining, share, lengths[i] - budgets[i]);
+      budgets[i] += extra;
+      remaining -= extra;
+    }
+  }
   const stageLines = stages.map((stage, index) => {
-    const content = collectStageText(request.protocolSteps, stage) || "(none)";
-    return `${labels[index]}${truncateUtf8(content, perStageBudget, TRUNCATION_MARKER)}`;
+    return `${labels[index]}${truncateUtf8(contents[index], budgets[index], TRUNCATION_MARKER)}`;
   });
 
   const text = [...fixedLines, ...stageLines].join("\n");

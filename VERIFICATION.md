@@ -16,7 +16,7 @@
 | 10 | Structured validation and retry | Verified | Strict Zod, invalid JSON and malformed shape cases, and precisely one corrective retry exercised with mocked SDK responses. Live structured calls completed with the simplified provider schema. |
 | 11 | Quota and failure handling | Verified | Mocked 429/503 retries and tier order, prompt caps, malformed results, and graceful exhaustion. Real load confirmed in-flight sharing and warm cache hits. Chromium ran the simulator without a key. |
 | 12 | Security and honest telemetry | Verified | Server-only marker, private env ignore rules, exact key scan of tracked files plus built server and browser artifacts, browser-bound continuation tests, and zero-output-token versus missing telemetry checks. |
-| 13 | Unit and integration tests | Verified | 48 Vitest tests across four files. SDK doubles are confined to tests. |
+| 13 | Unit and integration tests | Verified | 62 Vitest tests across six files. SDK doubles are confined to tests. |
 | 14 | Playwright E2E | Verified | Four production-bundle Chromium tests passed. Browser checks detected zero uncaught page or console errors. |
 | 15 | Twenty concurrent judge sessions | Verified | Production load passed in both live preset-cache and unconfigured modes, with zero HTTP 429 or 500 responses. |
 | 16 | Production checks | Verified | `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`, and `npm run test:load` passed. |
@@ -50,7 +50,23 @@ The loop stopped at the three-turn cap with integrity below 90%. The same simula
 
 The first wire schema exceeded the provider's constraint limit. The app now sends a simpler provider schema and validates the full result with Zod. The Gemini reasoning budget now allows room for thought tokens and structured output within the server deadline.
 
-## Production load
+## Hardening optimization diagnosis
+
+The historical run at `bf891c5` ended at 27/35 and retained only aggregate gate totals in this report. The exact eight gate IDs from that run cannot be recovered from its recorded output. A fresh Chromium run against the original build produced the following gate-level baseline.
+
+| Turn | Power | Type-I error | Integrity | Observed harden latency | Model |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 59.73% | 4.74% | 22/35 | 40.55 s | Hydrogen |
+| 2 | 89.87% | 4.43% | 21/35 | 24.31 s | Helium |
+| 3 | 89.87% | 4.43% | 25/35 | 43.28 s | Hydrogen |
+
+The original-build replay took 110.54 seconds overall including browser interaction and verification. The median hardening API request took 40.55 seconds. It started at 3/35. The final failures were `power_calculation_present`, `effect_size_justified`, `attrition_margin_included`, `statistical_power_adequacy`, `positive_control_present`, `vehicle_control_matched`, `reagent_catalog_listed`, `stopping_rule_prespecified`, `missing_data_rule_stated`, and `replicate_nesting_respected`.
+
+All five protocol steps changed every turn. Turns 2 and 3 used identical simulation inputs and seed 916706050, which explains the repeated statistical estimates. The original loop accepted revisions that removed safeguards, sent gate IDs and short labels without full decision criteria, generated full protocols, and did not screen exact duplicate designs. The original hardening cascade restarted at Helium on each turn even when the browser had a valid Hydrogen continuation. It requested high thinking and allowed 25 seconds per model attempt. Baseline attempt and thought-token telemetry was unavailable.
+
+An independent capability probe sent the same minimal structured JSON request with low thinking to the three approved stored-interaction models. Each accepted it. The single-request times were 0.80 s for Flash Lite, 1.58 s for Helium, and 2.49 s for Hydrogen. These are capability checks on a minimal response. Full protocol quality and latency are assessed separately.
+
+## Original production load
 
 Each mode used 20 concurrent HTTP first visits and two waves of 20 concurrent preset audits. Times are per request and reflect this machine and mix.
 
@@ -60,6 +76,53 @@ Each mode used 20 concurrent HTTP first visits and two waves of 20 concurrent pr
 | Unconfigured deterministic fallback | 137 / 141 ms | 106 / 107 ms | 60 / 60 ms | 21 × 200. 40 intentional AI-unavailable responses (503). |
 
 Both runs had 0% HTTP 429 and 0% HTTP 500. The live run measured repeated preset audit traffic. Unique concurrent reasoning workloads and distributed deployment throughput remain unmeasured.
+
+## Optimized live benchmark
+
+One live production probe (`node scripts/probe-live-workbench.mjs`) was run against the optimized build (`npm run build` then `npm run start`) on `http://127.0.0.1:3000`. Sample count: n = 1 hardening run (3 completed turns) and 1 load-test run (20 concurrent sessions). The probe exited 0. The initial audit used `gemini-decision-2` with 35 gates, 0 output tokens, and 3/35 passing (32 failing gate IDs). Every hardening turn used `gemini-4-hydrogen`, carried a continuation interaction ID on turns 2 and 3 (`continuationRequests`: false, true, true), and recorded one successful model attempt with no retries or fallback events.
+
+| Metric | Original | Optimized | Improvement |
+| --- | ---: | ---: | --- |
+| Power | 85.98% | 10.21% | Regression: -75.77 pp (target >= 80% not met) |
+| Type-I error | 4.76% | 3.59% | Improved: -1.17 pp (target <= 5% met) |
+| Integrity | 27/35 (77.1%) | 30/35 (85.7%) | +3 gates (target >= 32/35 not met) |
+| Hardening latency | ~48 s/turn | Median 10.43 s/turn (11.00 s, 9.34 s, 10.43 s) | ~78% lower (target median < 20 s met) |
+| Turns required | 3 | 3 | Unchanged; loop still reached the three-turn cap |
+| Total hardening time | ~143 s | 32.25 s (32,249 ms) | ~77% lower |
+
+| Turn | Model | Harden latency | Output tokens | Thought tokens | Attempts | Applied / duplicate | Power | Type-I error | Integrity | Failing gates |
+| --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Hydrogen | 11,000 ms | 1,273 | 1,250 | 1 success | false / false | 10.21% | 3.59% | 26/35 | 9 |
+| 2 | Hydrogen | 9,339 ms | 1,252 | 335 | 1 success | true / false | 10.21% | 3.59% | 30/35 | 5 |
+| 3 | Hydrogen | 10,433 ms | 881 | 954 | 1 success | false / false | 10.21% | 3.59% | 29/35 | 6 |
+
+The hardening status was `limit` with the message "Three turns completed. At least one threshold remains unmet." All three turns re-simulated with 10,000 trials and seed 1944016867, so the statistical estimates were identical. Turn 1 changed all five protocol steps; turn 2 changed all five and was applied; turn 3 changed `layout` and `analysis` and was not applied (its integrity was 29/35 versus 30/35). The Methods compile probe used `gemini-4-hydrogen` in 5,322 ms with 456 output tokens and preserved 12 replicates per group; browser errors were 0.
+
+### Remaining failing gates (final 30/35)
+
+| Gate ID | Criterion still unmet in the final audit |
+| --- | --- |
+| `allocation_concealed` | Allocation concealment until assignment is not described; the gate fails when allocation is open, predictable, or unmentioned. |
+| `power_calculation_present` | The final protocol still lacks an explicit a priori power or sample-size calculation. |
+| `effect_size_justified` | The assumed effect size still lacks a stated prior-data or pilot justification. |
+| `statistical_power_adequacy` | The planned design does not supply an adequate power estimate; the simulated worker power was 10.21%, well below the 80% threshold. |
+| `missing_data_rule_stated` | A prespecified rule for missing or excluded observations is still not stated. |
+
+### Optimized production load
+
+`npm run test:load` was run immediately after the live probe against the same production server. Mode: `configured preset cache` (the preset cache was already warm from the preceding probe); observed model: `gemini-decision-2`; 20 concurrent judge sessions; elapsed 291 ms.
+
+| Phase | Requests | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Root `/` | 20 | 112 ms | 116 ms |
+| First audit wave | 20 | 78 ms | 79 ms |
+| Warm audit wave | 20 | 73 ms | 73 ms |
+
+Cache: 40 hits, 0 misses. Status counts: 61 x 200. HTTP 429 rate: 0; HTTP 500 rate: 0; 40 successful audits. This run measured warm-cache preset traffic only; it did not exercise concurrent live reasoning or cold-cache behavior.
+
+### Deployment readiness
+
+Targets met: Type-I error (3.59% <= 5%) and median hardening latency (10.43 s < 20 s), plus clean production build and zero HTTP errors under the load run. Targets not met: power (10.21% versus >= 80%) and integrity (30/35 versus >= 32/35); hardening still ends at the three-turn cap. The optimized build is suitable for a judged demo with explicit limits, but it is not ready for unrestricted public deployment as a validated preclinical tool until the live hardening path reliably reaches the power and integrity thresholds and the load test is repeated under concurrent live reasoning workloads.
 
 ## Known boundaries
 

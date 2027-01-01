@@ -22,12 +22,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// Local intersection until the optional telemetry fields land in contracts.ts.
-type ReasoningTelemetry = Telemetry & {
-  thoughtTokens?: number | null;
-  attempts?: ReasoningAttempt[];
-};
-
 interface HardenLiveResult extends LiveResult<HardenedProtocolResponse> {
   thoughtTokens: number | null;
   attempts: ReasoningAttempt[];
@@ -81,7 +75,7 @@ export async function POST(request: Request): Promise<Response> {
     const liveResult = outcome.result as Partial<HardenLiveResult>;
     // Cache hits/shares retain only original cache provenance; per-attempt
     // latency/status telemetry is only reported for calls made by this request.
-    const telemetry: ReasoningTelemetry = {
+    const telemetry: Telemetry = {
       modelId: outcome.result.modelId,
       latencyMs: elapsedMs(startedAt),
       cacheStatus: outcome.cacheStatus,

@@ -104,7 +104,15 @@ export interface TurnConvergence {
   converged: boolean;
 }
 
-export type HardeningTurnStatus = "running" | "verified" | "failed" | "error";
+export type HardeningTurnStatus = "running" | "verified" | "failed" | "rejected" | "error";
+
+export type HardeningStage = "auditing" | "repairing" | "simulating" | "verifying";
+
+export interface HardeningProgressView {
+  stage: HardeningStage;
+  /** 1-based turn currently being processed. */
+  turn: number;
+}
 
 export interface HardeningTurnView {
   /** 1-based turn index; the loop is hard-capped at HARDENING_MAX_TURNS (3). */
@@ -129,6 +137,14 @@ export interface HardeningTurnView {
   protocolSteps: readonly ProtocolStep[];
   residualRisks: readonly string[];
   convergence: TurnConvergence | null;
+  /** Gate IDs that still failed in this turn's Decision 2 audit. */
+  unresolvedGateIds: readonly GateId[];
+  /** Previously passing gate IDs that failed in this turn's candidate. */
+  regressedGateIds: readonly GateId[];
+  /** Whether the loop accepted this candidate as the new working protocol. */
+  applied: boolean;
+  /** True when the proposal repeated a design that was already measured. */
+  duplicate: boolean;
   /** Non-fatal loop notes (e.g. "Decision 2 audit unavailable; integrity not scored"). */
   notes: readonly string[];
   error: string | null;
@@ -147,6 +163,8 @@ export interface HardeningView {
   maxTurns: typeof HARDENING_MAX_TURNS;
   turns: readonly HardeningTurnView[];
   baseline: HardeningSnapshot | null;
+  /** Latest observed loop phase for the running turn; null when idle or finished. */
+  progress: HardeningProgressView | null;
   error: string | null;
   stopReason: string | null;
   canStart: boolean;

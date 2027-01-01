@@ -120,6 +120,7 @@ test("hardening re-simulates and re-audits each proposal, carries interaction st
   await page.route("**/api/health", (route) => route.fulfill({ json: { configured: true } }));
   const proposals: HardenRequest[] = [];
   const audits: SimulationParams[] = [];
+  const firstRepair = Promise.withResolvers<void>();
   await page.route("**/api/audit-integrity", (route) => {
     audits.push(route.request().postDataJSON().params);
     return route.fulfill({ json: {
@@ -131,9 +132,10 @@ test("hardening re-simulates and re-audits each proposal, carries interaction st
       },
     } });
   });
-  await page.route("**/api/harden-protocol", (route) => {
+  await page.route("**/api/harden-protocol", async (route) => {
     const request = route.request().postDataJSON() as HardenRequest;
     const index = proposals.push(request);
+    if (index === 1) await firstRepair.promise;
     return route.fulfill({ json: {
       ok: true,
       telemetry: { ...hel, interactionId: `test-turn-${index}` },
@@ -151,8 +153,19 @@ test("hardening re-simulates and re-audits each proposal, carries interaction st
   await openWorkbench(page);
   await expect(page.getByText("0 / 35 gates passing", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Auto-harden protocol", exact: true }).click();
+  try {
+    await expect(page.getByRole("list", { name: "Hardening stages in progress" })).toContainText("Repairing");
+    const layout = page.getByRole("button", { name: /^Layout stage,/ });
+    await layout.press("Enter");
+    await expect(layout).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    firstRepair.resolve();
+  }
   await expect(page.getByText("Stopped · 3-turn cap reached", { exact: true })).toBeVisible();
   await expect(page.getByRole("article", { name: /^Hardening turn [1-3]$/ })).toHaveCount(3);
+  await expect(page.getByRole("list", { name: "Unresolved gates after turn 3" })).toContainText(
+    "Randomized assignment",
+  );
   expect(proposals).toHaveLength(3);
   expect(proposals[0].previousInteractionId).toBeUndefined();
   expect(proposals[1].previousInteractionId).toBe("test-turn-1");

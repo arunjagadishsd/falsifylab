@@ -123,6 +123,9 @@ export type AuditRequest = z.infer<typeof auditRequestSchema>;
 export const hardenRequestSchema = auditRequestSchema.extend({
   metrics: z.strictObject({ power: z.number().min(0).max(1), type1Error: z.number().min(0).max(1) }),
   failingGateIds: z.array(gateIdSchema).max(35),
+  protectedGateIds: z.array(gateIdSchema).max(35).optional(),
+  repairFeedback: z.string().max(600).optional(),
+  stepPatch: z.boolean().optional(),
   previousInteractionId: z.string().min(1).max(512).optional(),
   previousModel: z.string().min(1).max(100).optional(),
 });
@@ -148,6 +151,13 @@ export const telemetrySchema = z.strictObject({
   cacheStatus: z.enum(["miss", "hit", "shared", "bypass"]),
   outputTokens: z.number().int().nonnegative().nullable(),
   interactionId: z.string().nullable(),
+  thoughtTokens: z.number().int().nonnegative().nullable().optional(),
+  attempts: z.array(z.strictObject({
+    modelId: z.string(),
+    latencyMs: z.number().nonnegative(),
+    outcome: z.enum(["success", "timeout", "overload", "invalid", "error"]),
+    status: z.number().int().optional(),
+  })).max(25).optional(),
 });
 export type Telemetry = z.infer<typeof telemetrySchema>;
 export const apiErrorSchema = z.strictObject({

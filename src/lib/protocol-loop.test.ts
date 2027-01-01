@@ -1,9 +1,9 @@
 import { expect, it, vi } from "vitest";
 import { makeCertificate } from "./certificate";
-import { gateIds, type AuditResult, type HardenRequest, type ProtocolEnvelope } from "./contracts";
+import { gateIds, type AuditRequest, type AuditResult, type HardenRequest, type ProtocolEnvelope } from "./contracts";
 import { simulate } from "./monte-carlo";
 import { presets } from "./presets";
-import { runHardening, type HardeningHistory } from "./protocol-loop";
+import { meetsThresholds, runHardening, type HardeningHistory } from "./protocol-loop";
 
 const preset = presets[0];
 const request = { presetId: preset.id, params: preset.params, protocolSteps: preset.protocolSteps };
@@ -93,4 +93,110 @@ it("retains completed simulation evidence when integrity is unavailable", async 
   });
   expect(certificate.outcome).toBe("simulation-only");
   expect(certificate.history?.turns[0].notes).toContain("Audit unavailable");
+});
+
+it("retains verified statistical settings and rejects changes that lose a passing gate", async () => {
+  const params = { ...preset.params, replicatesPerGroup: 48, excludeEdgeWells: true, randomizedLayout: true, blockedByBatch: true };
+  const verified = simulate(preset.id, params);
+  const protectedId = gateIds[0];
+  const initial: AuditResult = { ...auditOf(false), passRate: 1 / 35 };
+  initial.gates[0] = { ...initial.gates[0], passed: true };
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () => {
+    const response = proposal({ ...params, replicatesPerGroup: 2 });
+    if (!response.ok) throw new Error("Missing test proposal");
+    response.data.protocolSteps = preset.protocolSteps.map((step, i) => i ? step : { ...step, hardenedText: "Candidate revision." });
+    return response;
+  });
+  const audit = vi.fn(async () => ({ ok: true as const, data: auditOf(false), telemetry }));
+  const run = await runHardening({ request: { ...request, params }, result: verified, audit: initial }, {
+    propose, audit, simulate: async (input) => simulate(input.presetId, input.params),
+  }, new AbortController().signal, () => {});
+  expect(run.turns[0]).toMatchObject({ applied: false, regressedGateIds: [protectedId] });
+  expect(run.turns[0].request.params).toEqual(params);
+  expect(propose.mock.calls[1][0].repairFeedback).toContain(protectedId);
+  expect(propose.mock.calls[1][0].protectedGateIds).toEqual([protectedId]);
+  expect(propose.mock.calls[1][0].protocolSteps).toEqual(request.protocolSteps);
+  expect(run.turns[1]).toMatchObject({ applied: false, duplicate: true });
+  expect(propose.mock.calls[2][0].repairFeedback).toContain("repeated a measured design");
+  expect(audit).toHaveBeenCalledTimes(1);
+});
+
+it("avoids evaluating exact duplicates and reports remaining failures", async () => {
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () => proposal());
+  const audit = vi.fn();
+  const simulateAgain = vi.fn();
+  const run = await runHardening({ ...baseline, audit: auditOf(false) }, {
+    propose, audit, simulate: simulateAgain,
+  }, new AbortController().signal, () => {});
+  expect(run.status).toBe("limit");
+  expect(run.turns.every((turn) => turn.duplicate && !turn.applied)).toBe(true);
+  expect(run.turns[2].unresolvedGateIds).toEqual(gateIds);
+  expect(audit).not.toHaveBeenCalled();
+  expect(simulateAgain).not.toHaveBeenCalled();
+});
+
+it("uses measured prospective power in the initial repair feedback", async () => {
+  const plan = vi.fn(async (input: HardeningHistory["baseline"]["request"]) => simulate(input.presetId, input.params));
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () => ({
+    ok: false as const, code: "unavailable" as const, message: "Test stop",
+  }));
+  await runHardening(baseline, { plan, propose, simulate: vi.fn(), audit: vi.fn() }, new AbortController().signal, () => {});
+  const [planned] = plan.mock.calls[0];
+  const result = simulate(planned.presetId, planned.params);
+  expect(planned.params).toMatchObject({ replicatesPerGroup: 48, randomizedLayout: true, blockedByBatch: true, excludeEdgeWells: true });
+  expect(propose.mock.calls[0][0].repairFeedback).toContain(`${(result.power * 100).toFixed(2)}% power`);
+});
+
+it("reports observed stage progress and stops honestly when a later proposal fails", async () => {
+  const progress: Array<{ stage: string; turn: number }> = [];
+  const propose = vi.fn()
+    .mockResolvedValueOnce(proposal({ ...preset.params, replicatesPerGroup: 5 }))
+    .mockResolvedValueOnce({ ok: false as const, code: "unavailable" as const, message: "Model timed out." });
+  const simulateOnce = vi.fn(async (input: AuditRequest) =>
+    simulate(input.presetId, input.params));
+  const auditOnce = vi.fn(async () => ({ ok: true as const, data: auditOf(false), telemetry }));
+  const run = await runHardening(baseline, {
+    propose, audit: auditOnce, simulate: simulateOnce,
+  }, new AbortController().signal, () => {}, (stage) => progress.push(stage));
+
+  expect(run.status).toBe("interrupted");
+  expect(run.message).toBe("Model timed out.");
+  expect(run.turns).toHaveLength(1);
+  expect(run.turns[0].unresolvedGateIds).toEqual(gateIds);
+  expect(progress.map((entry) => entry.stage)).toEqual(["repairing", "simulating", "verifying", "repairing"]);
+  expect(propose.mock.calls[1][0]).toMatchObject({ failingGateIds: gateIds, stepPatch: true });
+  expect(simulateOnce).toHaveBeenCalledTimes(1);
+  expect(auditOnce).toHaveBeenCalledTimes(1);
+});
+
+it("requires at least 32 of 35 passing gates at the statistical threshold boundaries", () => {
+  const result = { ...baseline.result, power: 0.8, type1Error: 0.05 };
+  const assessment = (passing: number): AuditResult => ({
+    passRate: passing / 35,
+    gates: auditOf(false).gates.map((gate, index) => ({ ...gate, passed: index < passing })),
+  });
+  expect(meetsThresholds(result, assessment(31))).toBe(false);
+  expect(meetsThresholds(result, assessment(32))).toBe(true);
+  expect(meetsThresholds({ ...result, type1Error: 0.0501 }, assessment(35))).toBe(false);
+});
+
+it("merges a validated follow-up patch and preserves omitted steps", async () => {
+  const params = { ...preset.params, replicatesPerGroup: 48, randomizedLayout: true, blockedByBatch: true, excludeEdgeWells: true };
+  const changed = { ...request.protocolSteps.at(-1)!, hardenedText: "Archive the raw data and apply the prespecified missing-data rule." };
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>()
+    .mockResolvedValueOnce(proposal(params))
+    .mockResolvedValueOnce({ ok: true, telemetry, data: {
+      summary: "Target record keeping", turnRationale: "Specify data handling",
+      simulationSpec: params, protocolSteps: [changed], residualRisks: [],
+    } });
+  const audit = vi.fn()
+    .mockResolvedValueOnce({ ok: true, data: auditOf(false), telemetry })
+    .mockResolvedValueOnce({ ok: true, data: auditOf(true), telemetry });
+  const run = await runHardening(baseline, {
+    propose, audit, simulate: async (input) => simulate(input.presetId, input.params),
+  }, new AbortController().signal, () => {});
+  expect(run.status).toBe("verified");
+  expect(propose.mock.calls[1][0].stepPatch).toBe(true);
+  expect(run.turns[1].request.protocolSteps.map((step) => step.hardenedText))
+    .toEqual([...request.protocolSteps.slice(0, -1).map((step) => step.hardenedText), changed.hardenedText]);
 });

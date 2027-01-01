@@ -7,7 +7,13 @@ import {
   type AuditEnvelope, type AuditRequest, type AuditResult, type Preset, type PresetId, type SimulationParams, type SimulationResult, type Telemetry,
 } from "./contracts";
 import { presets } from "./presets";
-import { runHardening, workbenchError, type HardeningHistory, type ProtocolTurn } from "./protocol-loop";
+import {
+  runHardening,
+  workbenchError,
+  type HardeningHistory,
+  type HardeningProgress,
+  type ProtocolTurn,
+} from "./protocol-loop";
 import { useSimulationWorker } from "./use-simulation-worker";
 import { auditProtocol, compileMethods, proposeHardening } from "./workbench-client";
 
@@ -68,6 +74,7 @@ export function useWorkbenchRuntime() {
   const [history, setHistory] = useState<HardeningHistory | null>(null);
   const [currentTurns, setCurrentTurns] = useState<ProtocolTurn[]>([]);
   const [pendingBaseline, setPendingBaseline] = useState<HardeningHistory["baseline"] | null>(null);
+  const [progress, setProgress] = useState<HardeningProgress | null>(null);
   const activeAction = useRef<AbortController | null>(null);
   const latestSimulation = useRef<SimulationState | null>(null);
   const latestAudit = useRef<Assessment | null>(null);
@@ -133,6 +140,7 @@ export function useWorkbenchRuntime() {
     setHistory(null);
     setCurrentTurns([]);
     setPendingBaseline(null);
+    setProgress(null);
     setCompileError(null);
     setDownloaded(null);
   }
@@ -228,24 +236,26 @@ export function useWorkbenchRuntime() {
           completed.push(turn);
           setCurrentTurns([...completed]);
         },
+        (next) => setProgress(next),
       );
     } catch (error) {
       outcome = controller.signal.aborted
         ? { baseline, turns: completed, status: "stopped", message: "Stopped. Completed turns remain in the comparison." }
         : { baseline, turns: completed, status: "interrupted", message: workbenchError(error, "Hardening stopped before completing the comparison.") };
     }
-    const latest = outcome.turns.at(-1);
-    if (latest) {
-      const finished = { request: latest.request, result: latest.result, error: null };
-      const reviewed = { request: latest.request, result: latest.audit, telemetry: latest.auditTelemetry, error: latest.audit ? null : outcome.message, code: null };
+    const accepted = [...outcome.turns].reverse().find((turn) => turn.applied === true);
+    if (accepted) {
+      const finished = { request: accepted.request, result: accepted.result, error: null };
+      const reviewed = { request: accepted.request, result: accepted.audit, telemetry: accepted.auditTelemetry, error: null, code: null };
       latestSimulation.current = finished;
       latestAudit.current = reviewed;
       setSimulation(finished);
       setAssessment(reviewed);
-      setDesign({ ...design, request: latest.request, description: latest.proposal.summary, flaws: latest.proposal.residualRisks });
+      setDesign({ ...design, request: accepted.request, description: accepted.proposal.summary, flaws: accepted.proposal.residualRisks });
     }
     setHistory(outcome);
     setPendingBaseline(null);
+    setProgress(null);
     activeAction.current = null;
     setBusy(null);
   }
@@ -283,6 +293,7 @@ export function useWorkbenchRuntime() {
     downloaded,
     history,
     pendingBaseline,
+    progress,
     turns: currentTurns,
     selectPreset,
     changeParams,
