@@ -39,7 +39,7 @@ export const GEMINI_OUTPUT_BUDGET = 12288;
 export const GEMMA_OUTPUT_BUDGET = 4096;
 
 export const MAX_BODY_BYTES = 512 * 1024;
-export const MAX_AUDIT_INPUT_BYTES = 800;
+export const MAX_AUDIT_INPUT_BYTES = 2400;
 export const MAX_GEMMA_PROMPT_BYTES = 2500;
 export const TRUNCATION_MARKER = " [truncated]";
 

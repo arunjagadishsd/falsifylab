@@ -384,6 +384,27 @@ describe("deterministic simulation engine", () => {
     expect(hardened.wellMatrix.flat().filter((well) => well.assignment === "excluded_edge")).toHaveLength(36);
   });
 
+  it("keeps seed, power, and Type-I error invariant when multipleTestingCorrection changes", () => {
+    const base = params({
+      replicatesPerGroup: 32,
+      assumedEffectSize: 0.8,
+      randomizedLayout: true,
+      blockedByBatch: true,
+      excludeEdgeWells: true,
+      alphaThreshold: 0.05,
+    });
+    const none = simulate("cell-viability", { ...base, multipleTestingCorrection: "none" });
+    const bh = simulate("cell-viability", { ...base, multipleTestingCorrection: "bh-fdr" });
+    const bonf = simulate("cell-viability", { ...base, multipleTestingCorrection: "bonferroni" });
+
+    expect(bh.seed).toBe(none.seed);
+    expect(bh.power).toBe(none.power);
+    expect(bh.type1Error).toBe(none.type1Error);
+    expect(bonf.seed).toBe(none.seed);
+    expect(bonf.power).toBe(none.power);
+    expect(bonf.type1Error).toBe(none.type1Error);
+  });
+
   it("runs all three presets and drift extremes deterministically", () => {
     const seeds = new Set<number>();
     for (const preset of presets) {

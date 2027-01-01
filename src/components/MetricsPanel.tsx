@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { Activity, CircleDashed, LoaderCircle, TriangleAlert } from "lucide-react";
+import { effectiveType1Ceiling } from "@/lib/protocol-loop";
 import type { WorkbenchModel } from "./workbench-model";
 import { HARDENING_TARGETS } from "./workbench-model";
 import {
@@ -59,10 +60,16 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
   const powerCi = powerInterval && formatMonteCarloCi(powerInterval);
   const type1Ci = type1Interval && formatMonteCarloCi(type1Interval);
 
+  const type1Ceiling = effectiveType1Ceiling(params.alphaThreshold);
+  const type1CeilingLabel =
+    params.alphaThreshold < HARDENING_TARGETS.type1Error
+      ? `≤ ${formatPercent(type1Ceiling, 2)} (α ${params.alphaThreshold.toFixed(2)})`
+      : `≤ ${formatPercent(type1Ceiling, 2)}`;
+
   const powerTone =
     simulation === null ? "idle" : simulation.power >= HARDENING_TARGETS.power ? "ok" : "bad";
   const type1Tone =
-    simulation === null ? "idle" : simulation.type1Error <= HARDENING_TARGETS.type1Error ? "ok" : "bad";
+    simulation === null ? "idle" : simulation.type1Error <= type1Ceiling ? "ok" : "bad";
 
   return (
     <section className="metrics-section" aria-label="Live Monte Carlo metrics" aria-busy={loading}>
@@ -131,7 +138,7 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
               False-positive rate · Type I
             </span>
             <span className="chip chip-quiet">
-              ceiling ≤ {formatPercent(HARDENING_TARGETS.type1Error, 2)}
+              ceiling {type1CeilingLabel}
             </span>
           </div>
 
@@ -168,11 +175,11 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
             value={simulation ? simulation.type1Error : null}
             interval={type1Interval}
             max={0.15}
-            target={HARDENING_TARGETS.type1Error}
+            target={type1Ceiling}
             tone={type1Tone}
             ariaLabel={
               simulation
-                ? `Type I error rate ${formatPercent(simulation.type1Error, 2)} with 95 percent Monte Carlo interval ${type1Ci}, ceiling ${formatPercent(HARDENING_TARGETS.type1Error, 2)}`
+                ? `Type I error rate ${formatPercent(simulation.type1Error, 2)} with 95 percent Monte Carlo interval ${type1Ci}, ceiling ${formatPercent(type1Ceiling, 2)}`
                 : "Type I error rate not yet simulated"
             }
           />
@@ -191,6 +198,9 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
         </span>
         <span className="metrics-meta-item">
           Sampling uncertainty · 95% Wilson interval
+        </span>
+        <span className="metrics-meta-item">
+          Generalized two-group 96-well plate model (independent biological units; no nested sub-replicates)
         </span>
         {loading ? (
           <span className="chip chip-warn">

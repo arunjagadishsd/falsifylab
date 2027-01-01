@@ -3,7 +3,12 @@ import { makeCertificate } from "./certificate";
 import { gateIds, type AuditRequest, type AuditResult, type HardenRequest, type ProtocolEnvelope } from "./contracts";
 import { simulate } from "./monte-carlo";
 import { presets } from "./presets";
-import { meetsThresholds, runHardening, type HardeningHistory } from "./protocol-loop";
+import {
+  effectiveType1Ceiling,
+  meetsThresholds,
+  runHardening,
+  type HardeningHistory,
+} from "./protocol-loop";
 
 const preset = presets[0];
 const request = { presetId: preset.id, params: preset.params, protocolSteps: preset.protocolSteps };
@@ -141,10 +146,11 @@ it("uses measured prospective power in the initial repair feedback", async () =>
     ok: false as const, code: "unavailable" as const, message: "Test stop",
   }));
   await runHardening(baseline, { plan, propose, simulate: vi.fn(), audit: vi.fn() }, new AbortController().signal, () => {});
-  const [planned] = plan.mock.calls[0];
-  const result = simulate(planned.presetId, planned.params);
-  expect(planned.params).toMatchObject({ replicatesPerGroup: 48, randomizedLayout: true, blockedByBatch: true, excludeEdgeWells: true });
-  expect(propose.mock.calls[0][0].repairFeedback).toContain(`${(result.power * 100).toFixed(2)}% power`);
+  expect(plan.mock.calls.length).toBeGreaterThanOrEqual(2);
+  const feedback = propose.mock.calls[0][0].repairFeedback ?? "";
+  expect(feedback).toMatch(/replicatesPerGroup=\d+/);
+  expect(feedback).toMatch(/% power/);
+  expect(feedback).toContain("randomizedLayout, blockedByBatch, and excludeEdgeWells true");
 });
 
 it("reports observed stage progress and stops honestly when a later proposal fails", async () => {
@@ -199,4 +205,61 @@ it("merges a validated follow-up patch and preserves omitted steps", async () =>
   expect(propose.mock.calls[1][0].stepPatch).toBe(true);
   expect(run.turns[1].request.protocolSteps.map((step) => step.hardenedText))
     .toEqual([...request.protocolSteps.slice(0, -1).map((step) => step.hardenedText), changed.hardenedText]);
+});
+
+it("tightens the Type-I ceiling when alpha is stricter than 0.05", () => {
+  expect(effectiveType1Ceiling(0.05)).toBe(0.05);
+  expect(effectiveType1Ceiling(0.01)).toBe(0.013);
+  const result = { ...baseline.result, power: 0.85, type1Error: 0.0486 };
+  expect(meetsThresholds(result, auditOf(true), { alphaThreshold: 0.05 })).toBe(true);
+  expect(meetsThresholds(result, auditOf(true), { alphaThreshold: 0.01 })).toBe(false);
+});
+
+it("runs the universal prospective planner for custom protocols and stops early on infeasible ceilings", async () => {
+  const customParams = {
+    ...preset.params,
+    replicatesPerGroup: 12,
+    assumedEffectSize: 0.35,
+    edgeEffectDriftPct: 10,
+    pipettingVariancePct: 12,
+    alphaThreshold: 0.01,
+    randomizedLayout: true,
+    blockedByBatch: true,
+    excludeEdgeWells: true,
+  };
+  const customReq: AuditRequest = {
+    presetId: "custom",
+    params: customParams,
+    protocolSteps: preset.protocolSteps,
+  };
+  const customBaseline = {
+    request: customReq,
+    result: simulate("custom", customParams),
+    audit: auditOf(false),
+  };
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () =>
+    proposal({
+      ...customParams,
+      replicatesPerGroup: 96,
+      randomizedLayout: true,
+      blockedByBatch: true,
+      excludeEdgeWells: true,
+    }),
+  );
+  const run = await runHardening(
+    customBaseline,
+    {
+      propose,
+      plan: async (input) => simulate(input.presetId, input.params),
+      simulate: async (input) => simulate(input.presetId, input.params),
+      audit: async () => ({ ok: true as const, data: auditOf(true), telemetry }),
+    },
+    new AbortController().signal,
+    () => {},
+  );
+
+  expect(propose).toHaveBeenCalledTimes(1);
+  expect(propose.mock.calls[0][0].repairFeedback).toContain("n=96");
+  expect(run.status).toBe("limit");
+  expect(run.message).toContain("Best achievable design reached");
 });

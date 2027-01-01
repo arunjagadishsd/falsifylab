@@ -25,6 +25,7 @@ import {
   sleep,
   toOutputTokens,
 } from "./errors";
+import { reconcileAuditGates } from "./reconcile-gates";
 import type { ProtocolStep } from "../contracts";
 
 export function utf8ByteLength(text: string): number {
@@ -263,7 +264,11 @@ export async function runDecisionAudit(
     }
 
     if (response !== null) {
-      return mapDecisionResponse(response);
+      const mapped = mapDecisionResponse(response);
+      return {
+        result: reconcileAuditGates(mapped.result, request),
+        outputTokens: mapped.outputTokens,
+      };
     }
 
     if (isAuthError(caught)) {

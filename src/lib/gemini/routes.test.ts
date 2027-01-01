@@ -443,7 +443,7 @@ describe("audit route", () => {
     expect(options.signal?.aborted).toBe(false);
   });
 
-  it("spreads a multibyte protocol across all stages within 800 bytes and marks truncation", async () => {
+  it("spreads a multibyte protocol across all stages within 2400 bytes and marks truncation", async () => {
     sdk.decisionCreate.mockResolvedValue(decisionResponse());
     const body = largeCustomProtocol();
     const response = await auditPost(makeRequest("/api/audit-integrity", body));
@@ -457,7 +457,7 @@ describe("audit route", () => {
     for (const stage of stages) {
       expect(requestBody.input).toContain(`${stage}: `);
     }
-    expect(requestBody.input).not.toContain("é".repeat(100));
+    expect(requestBody.input).not.toContain("é".repeat(260));
   });
 
   it("rejects missing, mistyped, or out-of-range answers and maps absent usage to null", async () => {

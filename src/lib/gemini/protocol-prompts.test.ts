@@ -144,11 +144,11 @@ describe("gate-specific hardening prompts", () => {
     }
   });
 
-  it("keeps each gate cue intact inside the existing 800-byte audit context", () => {
+  it("keeps each gate cue intact inside the 2400-byte audit context", () => {
     const request = hardenRequest();
     const budget = hardeningAuditStageBudgetBytes(request);
     expect(budget).toBeGreaterThan(70);
-    expect(budget).toBeLessThan(160);
+    expect(budget).toBeLessThanOrEqual(MAX_AUDIT_INPUT_BYTES / 5);
 
     for (const gate of integrityGates) {
       const cue = gateHardeningBriefs[gate.id].cue;

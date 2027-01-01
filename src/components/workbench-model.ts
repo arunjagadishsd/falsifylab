@@ -13,6 +13,8 @@ import type {
   Telemetry,
 } from "@/lib/contracts";
 
+import { effectiveType1Ceiling } from "@/lib/protocol-loop";
+
 /**
  * View-model contract between the FalsifyLab UI (src/components/**) and the
  * workbench controller (src/lib/workbench-runtime.ts).
@@ -24,7 +26,7 @@ import type {
  */
 
 export const PRIMARY_AUDIT_MODEL = "gemini-decision-2";
-export const PRIMARY_HARDEN_MODEL = "gemini-helium";
+export const PRIMARY_HARDEN_MODEL = "gemini-4-hydrogen";
 
 export const HARDENING_MAX_TURNS = 3;
 
@@ -313,7 +315,7 @@ export function makeHardeningSnapshot(
 /** Target check used by the runtime and mirrored in the UI copy. */
 export function evaluateConvergence(snapshot: HardeningSnapshot): TurnConvergence {
   const powerMet = snapshot.power >= HARDENING_TARGETS.power;
-  const type1Met = snapshot.type1Error <= HARDENING_TARGETS.type1Error;
+  const type1Met = snapshot.type1Error <= effectiveType1Ceiling(snapshot.params.alphaThreshold);
   const integrityMet =
     snapshot.integrity === null
       ? null

@@ -66,7 +66,7 @@ export default function FalsifyLabWorkbench({ model }: { model: WorkbenchModel }
             </h1>
           </div>
           <div className="hero-lede">
-            <p>Change the plate design and watch Power and false positives respond. Auto-Harden compares up to three revisions.</p>
+            <p>Find flaws in your experiment before spending weeks running it. Gemini proposes protocol fixes, a 10,000-trial Welch simulator tests them, and 35 integrity gates reject regressions.</p>
             <button
               type="button"
               className="primary-button primary-button-compact hero-action"

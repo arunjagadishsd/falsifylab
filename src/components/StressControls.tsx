@@ -236,6 +236,9 @@ export default function StressControls({ model }: { model: WorkbenchModel }) {
                 </option>
               ))}
             </select>
+            <p className="field-hint">
+              Recorded for protocol integrity; the simulator models one primary two-group comparison using α directly.
+            </p>
           </div>
         </div>
       </fieldset>

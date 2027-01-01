@@ -4,7 +4,7 @@ import { buildDecisionContextText, utf8ByteLength } from "./audit";
 
 vi.mock("server-only", () => ({}));
 
-it("reuses short-stage space for longer evidence without raising the 800-byte limit", () => {
+it("reuses short-stage space for longer evidence without raising the 2400-byte limit", () => {
   const preset = presets[0];
   const analysis = `${"check ".repeat(30)}Retain the full audit log.`;
   const input = buildDecisionContextText({
@@ -14,5 +14,5 @@ it("reuses short-stage space for longer evidence without raising the 800-byte li
     })),
   });
   expect(input).toContain("Retain the full audit log.");
-  expect(utf8ByteLength(input)).toBeLessThanOrEqual(800);
+  expect(utf8ByteLength(input)).toBeLessThanOrEqual(2400);
 });

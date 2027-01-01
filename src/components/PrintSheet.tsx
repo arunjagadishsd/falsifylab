@@ -375,9 +375,21 @@ export default function PrintSheet({ model }: { model: WorkbenchModel }) {
               {experiment.sourceName ?? (mode === "custom" ? "compiled Methods" : "curated preset")}
               ); final wording is taken from turn {finalTurn.turn}.
             </p>
+            {finalTurn.after ? (
+              <p className="print-sub">
+                <strong>Verified simulation metrics (turn {finalTurn.turn}, authoritative):</strong>{" "}
+                Power {formatPercent(finalTurn.after.power, 1)} · Type-I{" "}
+                {formatPercent(finalTurn.after.type1Error, 2)} · n ={" "}
+                {finalTurn.after.params.replicatesPerGroup}/group · Integrity{" "}
+                {finalTurn.after.integrity
+                  ? `${formatPercent(finalTurn.after.integrity.passRate, 0)} (${finalTurn.after.integrity.passedGates}/${finalTurn.after.integrity.totalGates})`
+                  : "Not audited"}
+              </p>
+            ) : null}
             {finalTurn.summary ? (
               <p className="print-sub">
-                <strong>Turn {finalTurn.turn} summary:</strong> {finalTurn.summary}
+                <strong>AI proposal note (unverified narrative — authoritative metrics are in Section 2):</strong>{" "}
+                {finalTurn.summary}
                 {finalTurn.turnRationale ? ` Rationale: ${finalTurn.turnRationale}` : ""}
               </p>
             ) : null}

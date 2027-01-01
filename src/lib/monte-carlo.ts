@@ -165,7 +165,6 @@ export function canonicalSimulationKey(presetId: ExperimentId, params: Simulatio
     `block=${clamped.blockedByBatch ? 1 : 0}`,
     `exclude=${clamped.excludeEdgeWells ? 1 : 0}`,
     `alpha=${canonicalNumber(clamped.alphaThreshold)}`,
-    `mtc=${clamped.multipleTestingCorrection}`,
   ].join("|");
 }
 

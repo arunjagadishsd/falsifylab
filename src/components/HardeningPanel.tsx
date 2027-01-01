@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { IntegrityGate, ProtocolStep } from "@/lib/contracts";
+import { effectiveType1Ceiling } from "@/lib/protocol-loop";
 import type {
   HardeningProgressView,
   HardeningSnapshot,
@@ -461,8 +462,9 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
     .filter((turn) => turn.turn >= 1 && turn.turn <= HARDENING_MAX_TURNS)
     .sort((a, b) => a.turn - b.turn);
 
+  const type1Ceiling = effectiveType1Ceiling(model.params.alphaThreshold);
   const powerMet = simulation ? simulation.power >= HARDENING_TARGETS.power : null;
-  const type1Met = simulation ? simulation.type1Error <= HARDENING_TARGETS.type1Error : null;
+  const type1Met = simulation ? simulation.type1Error <= type1Ceiling : null;
   const integrityMet = audit.result ? audit.result.passRate >= HARDENING_TARGETS.integrity : null;
 
   const baseline: HardeningSnapshot | null = hardening.baseline;
@@ -511,15 +513,15 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
           <Sparkles size={13} strokeWidth={1.8} aria-hidden="true" />
           Closed-loop hardening
         </span>
-        <span className="chip chip-quiet">Gemini Helium × Monte Carlo · ≤ {HARDENING_MAX_TURNS} turns</span>
+        <span className="chip chip-quiet">Gemini 4 Hydrogen × Monte Carlo · ≤ {HARDENING_MAX_TURNS} turns</span>
       </div>
 
       <div className="hardening-intro">
         <h2 className="hardening-heading">Auto-harden the protocol against its own failures.</h2>
         <p>
-          Helium proposes a schema-validated protocol and simulation spec. Each proposal is applied,
-          re-run for 10,000 seeded trials, re-audited across 35 Decision 2 gates, and stopped at the
-          targets or after {HARDENING_MAX_TURNS} turns.
+          Gemini proposes a schema-validated protocol and simulation spec. Each proposal is
+          re-run for 10,000 seeded trials and re-audited across 35 Decision 2 gates, rejecting
+          regressions.
         </p>
       </div>
 
@@ -532,7 +534,7 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
         />
         <TargetChip
           label="Type-I"
-          threshold={`≤ ${formatPercent(HARDENING_TARGETS.type1Error, 2)}`}
+          threshold={`≤ ${formatPercent(type1Ceiling, 2)}`}
           state={type1Met === null ? "idle" : type1Met ? "ok" : "bad"}
           stateLabel={type1Met === null ? "awaiting simulation" : type1Met ? "met" : "not met"}
         />
@@ -564,7 +566,7 @@ export default function HardeningPanel({ model }: { model: WorkbenchModel }) {
               designLocked
                 ? (designLockReason ?? "Inputs are locked while a proposal is applied")
                 : hardening.canStart
-                  ? "Run Helium hardening with deterministic re-verification"
+                  ? "Run Gemini hardening with deterministic re-verification"
                   : (hardening.disabledReason ?? "Hardening is not available yet")
             }
           >

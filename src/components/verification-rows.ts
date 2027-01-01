@@ -1,3 +1,4 @@
+import { effectiveType1Ceiling } from "@/lib/protocol-loop";
 import type { HardeningSnapshot } from "./workbench-model";
 import { HARDENING_TARGETS } from "./workbench-model";
 import { formatPercent, formatSignedPercent } from "./workbench-format";
@@ -20,8 +21,13 @@ export function buildComparisonRows(
   after: HardeningSnapshot | null,
 ): CompareRow[] {
   const powerTone: RowTone = after ? (after.power >= HARDENING_TARGETS.power ? "ok" : "bad") : "idle";
+  const type1Ceiling = after
+    ? effectiveType1Ceiling(after.params.alphaThreshold)
+    : before
+      ? effectiveType1Ceiling(before.params.alphaThreshold)
+      : HARDENING_TARGETS.type1Error;
   const type1Tone: RowTone = after
-    ? after.type1Error <= HARDENING_TARGETS.type1Error
+    ? after.type1Error <= type1Ceiling
       ? "ok"
       : "bad"
     : "idle";
@@ -63,7 +69,7 @@ export function buildComparisonRows(
     {
       key: "type1",
       label: "False-positive rate (Type I)",
-      target: `≤ ${formatPercent(HARDENING_TARGETS.type1Error, 2)}`,
+      target: `≤ ${formatPercent(type1Ceiling, 2)}`,
       before: before ? formatPercent(before.type1Error, 2) : "—",
       after: after ? formatPercent(after.type1Error, 2) : "—",
       delta: before && after ? formatSignedPercent(after.type1Error - before.type1Error, 2) : "—",
