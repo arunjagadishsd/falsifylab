@@ -11,3 +11,7 @@ next-env.d.ts
 __pycache__/
 orchestration/logs/
 orchestration/state.json
+/dist/
+.vinext/
+.cloudflare/
+.dev.vars*

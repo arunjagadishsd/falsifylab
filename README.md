@@ -1,6 +1,16 @@
 # FalsifyLab
 
+**Live Demo (no login required):** https://falsifylab.arunjagadishsd-843.workers.dev
+
 FalsifyLab is a zero-login workbench for stress-testing preclinical experimental designs. Explore how edge drift, batch allocation, pipetting, and sample size change the probability of detection and false positives. A methodological audit evaluates what the protocol documents. The simulation estimates what happens under the workbench's assumptions.
+
+## Deploy on Cloudflare Workers (`vinext`)
+
+```powershell
+npm run build:vinext
+npm run deploy:vinext
+npx cf workers secrets update GEMINI_API_KEY --worker falsifylab --type secret_text --text <YOUR_KEY>
+```
 
 ## Run locally
 
