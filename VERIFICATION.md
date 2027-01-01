@@ -16,7 +16,7 @@
 | 10 | Structured validation and retry | Verified | Strict Zod, invalid JSON and malformed shape cases, and precisely one corrective retry exercised with mocked SDK responses. Live structured calls completed with the simplified provider schema. |
 | 11 | Quota and failure handling | Verified | Mocked 429/503 retries and tier order, prompt caps, malformed results, and graceful exhaustion. Real load confirmed in-flight sharing and warm cache hits. Chromium ran the simulator without a key. |
 | 12 | Security and honest telemetry | Verified | Server-only marker, private env ignore rules, exact key scan of tracked files plus built server and browser artifacts, browser-bound continuation tests, and zero-output-token versus missing telemetry checks. |
-| 13 | Unit and integration tests | Verified | 62 Vitest tests across six files. SDK doubles are confined to tests. |
+| 13 | Unit and integration tests | Verified | 64 Vitest tests across six files. SDK doubles are confined to tests. |
 | 14 | Playwright E2E | Verified | Four production-bundle Chromium tests passed. Browser checks detected zero uncaught page or console errors. |
 | 15 | Twenty concurrent judge sessions | Verified | Production load passed in both live preset-cache and unconfigured modes, with zero HTTP 429 or 500 responses. |
 | 16 | Production checks | Verified | `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`, and `npm run test:load` passed. |
@@ -120,9 +120,43 @@ The hardening status was `limit` with the message "Three turns completed. At lea
 
 Cache: 40 hits, 0 misses. Status counts: 61 x 200. HTTP 429 rate: 0; HTTP 500 rate: 0; 40 successful audits. This run measured warm-cache preset traffic only; it did not exercise concurrent live reasoning or cold-cache behavior.
 
+## Power recovery and gate-repair verification
+
+The optimized `b3dec01` run failed power because the model enabled randomization, batch blocking, and edge exclusion but left `replicatesPerGroup` at 4; the worker-simulated prospective plan (48 replicates per group) existed in `protocol-loop.ts`, but `workbench-runtime.ts` did not pass the `plan` dependency, so the live prompt never received that concrete benchmark or an explicit low-power sample-size directive. Gate repair also lacked concrete wording for allocation concealment, an a priori calculation matching the planned sample size, an honest effect-size basis, and missing/excluded-data handling, and the model sometimes dropped protected clauses when rewriting a stage.
+
+The fix adds explicit low-power prompt guidance reporting current `replicatesPerGroup` and empirical power and directing a substantial increase within 2–96 while keeping randomization, batch blocking, and edge exclusion enabled; wires the worker plan into the hardening loop; adds concise gate-specific repair guidance without inventing citations, pilot data, or records; and instructs the model to preserve passing-gate clauses when editing a step. Regression guards, duplicate detection, and the three-turn cap are unchanged.
+
+One live production probe (`node scripts/probe-live-workbench.mjs`) was run against the rebuilt production server on `http://127.0.0.1:3000` (the probe exited 0). The initial audit used `gemini-decision-2` with 35 gates, 0 output tokens, and 3/35 passing. Every hardening turn used `gemini-4-hydrogen`; turns 2 and 3 carried continuation IDs (`continuationRequests`: false, true, true), with one successful model attempt per turn and no retries.
+
+| Metric | Previous optimized (`b3dec01`) | New run | Target / result |
+| --- | ---: | ---: | --- |
+| Power | 10.21% | 89.87% | >= 80% met |
+| Type-I error | 3.59% | 4.43% | <= 5% met |
+| Integrity | 30/35 (85.7%) | 32/35 (91.4%) | >= 32/35 met |
+| Hardening latency | Median 10.43 s/turn | Median 9.74 s/turn (10.85 s, 6.98 s, 9.74 s) | < 20 s met |
+| Turns required | 3 (limit) | 3 (verified) | <= 3 met |
+| Total hardening time | 32.25 s (32,249 ms) | 29.14 s (29,143 ms) | Recorded |
+| Loop status | `limit` | `verified` | All three thresholds met |
+
+| Turn | Model | Harden latency | Output tokens | Thought tokens | Attempts | Applied / duplicate | Power | Type-I error | Integrity | Failing gates |
+| --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Hydrogen | 10,847 ms | 1,301 | 1,649 | 1 success | false / false | 89.87% | 4.43% | 28/35 | 7 |
+| 2 | Hydrogen | 6,981 ms | 563 | 374 | 1 success | true / false | 89.87% | 4.43% | 9/35 | 26 |
+| 3 | Hydrogen | 9,743 ms | 1,234 | 878 | 1 success | true / false | 89.87% | 4.43% | 32/35 | 3 |
+
+All three turns re-simulated with 10,000 trials and seed 916706050. Turn 1 was rejected by the protected-gate regression guard; turn 2 was accepted, and turn 3 raised integrity to 32/35 while keeping the verified statistical settings. The loop stopped with `verified`: "This design meets all three modeled thresholds." The Methods compile probe used `gemini-4-hydrogen` in 5,436 ms with 698 output tokens and preserved 12 replicates per group; browser errors were 0.
+
+### Remaining failing gates (final 32/35)
+
+| Gate ID | Criterion still unmet in the final audit |
+| --- | --- |
+| `power_calculation_present` | The final protocol still lacks an explicitly formatted a priori power/sample-size calculation, even though the modeled design is powered. |
+| `effect_size_justified` | The assumed effect size is labeled as a modeling assumption without external prior-data or pilot justification, which the protocol does not fabricate. |
+| `replicates_type_distinguished` | The final protocol still does not explicitly distinguish technical from biological replicates. |
+
 ### Deployment readiness
 
-Targets met: Type-I error (3.59% <= 5%) and median hardening latency (10.43 s < 20 s), plus clean production build and zero HTTP errors under the load run. Targets not met: power (10.21% versus >= 80%) and integrity (30/35 versus >= 32/35); hardening still ends at the three-turn cap. The optimized build is suitable for a judged demo with explicit limits, but it is not ready for unrestricted public deployment as a validated preclinical tool until the live hardening path reliably reaches the power and integrity thresholds and the load test is repeated under concurrent live reasoning workloads.
+Targets met in this live run: all three modeled thresholds (Power 89.87% >= 80%, Type-I error 4.43% <= 5%, Integrity 32/35 >= 32/35), median hardening latency 9.74 s < 20 s, clean lint/Vitest/build/Playwright checks, and zero browser errors. This is a single live probe (`n = 1`) against one preset (cell-viability); three gates still fail, the result sits exactly at the 32/35 integrity floor, hardening still uses all three turns, and concurrent live reasoning workloads and the other two presets were not benchmarked in this run. The build is suitable for a judged demo with these limits, but it is not ready for unrestricted public deployment as a validated preclinical tool until repeated live runs reliably exceed the integrity and power thresholds across presets and concurrent reasoning traffic.
 
 ## Known boundaries
 

@@ -230,7 +230,7 @@ export function useWorkbenchRuntime() {
     try {
       outcome = await runHardening(
         baseline,
-        { simulate, propose: proposeHardening, audit: auditProtocol },
+        { simulate, plan: simulate, propose: proposeHardening, audit: auditProtocol },
         controller.signal,
         (turn) => {
           completed.push(turn);

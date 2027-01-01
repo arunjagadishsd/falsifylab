@@ -79,6 +79,12 @@ interface ParsedFullPrompt {
     preserveCue: string;
   }>;
   repairFeedback?: { warning: string; text: string };
+  powerRecovery?: {
+    currentReplicatesPerGroup: number;
+    currentPower: number;
+    targetPower: number;
+    directive: string;
+  };
 }
 
 function hardenRequest(
@@ -309,6 +315,97 @@ describe("gate-specific hardening prompts", () => {
     const noFeedback = fullPrompt(hardenRequest({ repairFeedback: "   \n\t " }));
     expect(noFeedback.repairFeedback).toBeUndefined();
     expect(noFeedback.protectedGateIds).toBeUndefined();
+  });
+
+  it("directs substantial sample-size increases when empirical power is below 80%", () => {
+    const lowPower = hardenRequest({
+      params: { ...presets[0].params, replicatesPerGroup: 4 },
+      metrics: { power: 0.1021, type1Error: 0.0359 },
+    });
+    const payload = fullPrompt(lowPower);
+    const constraints = payload.constraints.join("\n");
+    expect(constraints).toMatch(/Empirical power is 10\.21% \(< 80% target\)/);
+    expect(constraints).toMatch(/current replicatesPerGroup=4/);
+    expect(constraints).toMatch(/Increase simulationSpec\.replicatesPerGroup substantially \(within 2-96\)/);
+    expect(constraints).toMatch(/randomizedLayout, blockedByBatch, and excludeEdgeWells true/);
+    expect(constraints).toMatch(/10,000-trial simulation can reach power >= 80%/);
+    expect(payload.powerRecovery).toEqual({
+      currentReplicatesPerGroup: 4,
+      currentPower: 0.1021,
+      targetPower: 0.8,
+      directive: expect.stringMatching(/Increase simulationSpec\.replicatesPerGroup substantially \(within 2-96\)/),
+    });
+
+    const gemma = gemmaPrompt(lowPower);
+    expect(promptByteLength(REASONING_SYSTEM_INSTRUCTION, gemma)).toBeLessThanOrEqual(
+      MAX_GEMMA_PROMPT_BYTES,
+    );
+    expect(gemma).toContain("low_power: n=4 power=10.21% <80%");
+    expect(gemma).toMatch(/increase simulationSpec\.replicatesPerGroup substantially \(2-96\)/);
+    expect(gemma).toContain("rand=1,batch=1,noEdge=1");
+    expect(gemma).toContain("target power>=80%");
+
+    const adequate = fullPrompt(hardenRequest({
+      metrics: { power: 0.8951, type1Error: 0.0481 },
+    }));
+    expect(adequate.powerRecovery).toBeUndefined();
+    expect(adequate.constraints.join("\n")).not.toMatch(/Increase simulationSpec\.replicatesPerGroup/);
+    expect(gemmaPrompt(hardenRequest({
+      metrics: { power: 0.8951, type1Error: 0.0481 },
+    }))).not.toContain("low_power:");
+  });
+
+  it("provides concise concrete repair guidance for repairable protocol omissions", () => {
+    expect(gateHardeningBriefs.allocation_concealed.cue).toMatch(/^Conceal allocation/i);
+    expect(gateHardeningBriefs.allocation_concealed.detail).toMatch(/sealed|central allocation list/i);
+    expect(gateHardeningBriefs.power_calculation_present.detail).toMatch(
+      /matches simulationParams\.replicatesPerGroup/i,
+    );
+    expect(gateHardeningBriefs.effect_size_justified.detail).toMatch(
+      /Never invent a citation, pilot result, or prior dataset/i,
+    );
+    expect(gateHardeningBriefs.statistical_power_adequacy.detail).toMatch(
+      /Do not claim adequate power when modeled power is below 0\.80/i,
+    );
+    expect(gateHardeningBriefs.missing_data_rule_stated.detail).toMatch(
+      /prespecified rule for missing, failed, or excluded observations/i,
+    );
+
+    const request = hardenRequest({
+      failingGateIds: [
+        "power_calculation_present",
+        "effect_size_justified",
+        "statistical_power_adequacy",
+        "missing_data_rule_stated",
+      ],
+    });
+    const payload = fullPrompt(request);
+    const plan = payload.stageRepairPlan.find((entry) => entry.stage === "analysis");
+    expect(plan?.compactClauses).toBe(
+      [
+        "power_calculation_present",
+        "effect_size_justified",
+        "statistical_power_adequacy",
+        "missing_data_rule_stated",
+      ].map((id) => gateHardeningBriefs[id as keyof typeof gateHardeningBriefs].cue).join("; "),
+    );
+    expect(utf8ByteLength(plan?.compactClauses ?? "")).toBeLessThanOrEqual(
+      plan?.stageBudgetBytes ?? 0,
+    );
+    const steps: ProtocolStep[] = stages.map((stage) => ({
+      stepId: `step-${stage}`,
+      stage,
+      action: "keep",
+      hardenedText: stage === "analysis" ? plan?.compactClauses ?? "" : `Existing ${stage} baseline text.`,
+      mitigatesGateIds: [],
+    }));
+    const context = buildDecisionContextText({
+      presetId: request.presetId,
+      params: request.params,
+      protocolSteps: steps,
+    });
+    expect(context).toContain(plan?.compactClauses ?? "");
+    expect(utf8ByteLength(context)).toBeLessThanOrEqual(MAX_AUDIT_INPUT_BYTES);
   });
 
   it("embeds compact stage cues and benchmark framing in the hosted Gemma prompt", () => {

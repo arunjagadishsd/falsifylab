@@ -39,8 +39,13 @@ export type ReasoningJob =
 type JsonSchema = Record<string, unknown>;
 
 export const MAX_REPAIR_FEEDBACK_BYTES = 600;
+export const MIN_STATISTICAL_POWER = 0.8;
 const MIN_GEMMA_STAGE_CONTENT_BYTES = 56;
 const GEMMA_GATE_CUE_RESERVE_BYTES = 90;
+
+function formatPercent(value: number): string {
+  return `${(value * 100).toFixed(2)}%`;
+}
 
 export type GateHardeningMode = "planned-safeguard" | "record-requirement-only";
 
@@ -89,7 +94,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   allocation_concealed: {
-    cue: "Conceal allocation until assignment",
+    cue: "Conceal allocation until assignment (sealed)",
     mode: "planned-safeguard",
   },
   blinding_rigor_score: {
@@ -103,7 +108,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   power_calculation_present: {
-    cue: "State planned a priori power/sample-size calculation",
+    cue: "State a priori power for n",
     mode: "record-requirement-only",
   },
   alpha_threshold_stated: {
@@ -111,7 +116,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   effect_size_justified: {
-    cue: "Cite real prior/pilot basis or label effect assumed",
+    cue: "State effect-size basis; no fake data",
     mode: "record-requirement-only",
   },
   replicates_type_distinguished: {
@@ -123,7 +128,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   statistical_power_adequacy: {
-    cue: "State modeled power for planned N, alpha, effect",
+    cue: "State modeled power at N",
     mode: "record-requirement-only",
   },
 
@@ -219,14 +224,16 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
 };
 
 const gateDetailOverrides: Partial<Record<GateId, string>> = {
+  allocation_concealed:
+    "Plan allocation concealment until assignment: generate the allocation sequence independently of the operator and conceal each well's group assignment (for example sealed opaque envelopes or a central allocation list) until assignment is fixed. State this as a planned commitment; do not claim it was already performed.",
   power_calculation_present:
-    "State a planned a priori power/sample-size calculation and its assumptions. If repairFeedback supplies a real worker-simulated design benchmark, cite those supplied planned sample sizes or modeled power values explicitly labeled as model-derived; do not invent calculations or present modeled values as observed or external evidence.",
+    "State an explicit a priori power/sample-size calculation whose planned sample size per group matches simulationParams.replicatesPerGroup, with alpha and effect assumptions. If repairFeedback supplies a real worker-simulated design benchmark, cite those supplied planned sample sizes or modeled power values explicitly labeled as model-derived; do not invent calculations or present modeled values as observed or external evidence.",
   effect_size_justified:
-    "If the source or repairFeedback supplies real prior or pilot data, cite that basis; otherwise label the effect size as an assumed modeling value and record the missing external justification in residualRisks. Never invent a citation, pilot result, or prior dataset.",
+    "State the effect-size justification basis explicitly. Cite real prior or pilot data only if the source or repairFeedback supplies it; otherwise state that the assumed effect size (simulationParams.assumedEffectSize) is an assumed modeling value without pilot or prior evidence and record the missing justification in residualRisks. Never invent a citation, pilot result, or prior dataset.",
   attrition_margin_included:
     "State an explicit upfront attrition/exclusion allowance and the resulting planned sample size per group; if repairFeedback supplies a simulated design benchmark with planned N, use the supplied value and label it as a planned/modeling assumption rather than observed attrition.",
   statistical_power_adequacy:
-    "State the performed/planned power basis using the modeled sample size, alpha, and effect-size assumptions supplied in params or repairFeedback, clearly distinguishing worker-simulated or model-derived power estimates from externally validated evidence. Do not invent a power result.",
+    "State the modeled power for the planned sample size per group, alpha, and effect assumptions from params or repairFeedback. Clearly label worker-simulated or model-derived estimates as modeling assumptions, not externally validated evidence, and do not invent a power result. Do not claim adequate power when modeled power is below 0.80; repair power by increasing replicatesPerGroup within 2-96 with randomization, batch blocking, and edge exclusion enabled.",
   reagent_catalog_listed:
     "Require catalog identifiers to be recorded for every reagent during prep; never supply invented catalog numbers. If the source lacks identifiers, state the recording requirement and list the missing catalog records in residualRisks.",
   positive_control_present:
@@ -236,7 +243,7 @@ const gateDetailOverrides: Partial<Record<GateId, string>> = {
   stopping_rule_prespecified:
     "Prespecify a fixed readout timepoint or objective data-collection stopping rule independent of observed responses; do not claim a prior stopping rule existed.",
   missing_data_rule_stated:
-    "State a prespecified rule for missing, failed, or excluded observations and how they are handled before analysis; do not claim the rule was previously applied.",
+    "State a prespecified rule for missing, failed, or excluded observations and how they are handled before analysis (for example predefined QC flags, logged exclusion reasons, and analysis of the planned set without outcome-dependent exclusion); do not claim the rule was previously applied.",
   replicate_nesting_respected:
     "State that analysis respects replicate nesting (for example wells within plates/batches/dose groups) rather than treating all observations as independent.",
 };
@@ -436,7 +443,7 @@ function buildStageRepairPlan(
       .map((step) => step.stepId);
     const editHint =
       existingStepIds.length > 0
-        ? `Prefer modifying existing step "${existingStepIds[0]}" in place (action "modify", originalText = its current hardenedText); insert a new step only if needed. Start hardenedText with the compact clauses and keep them within the first ${stageBudgetBytes} UTF-8 bytes.`
+        ? `Prefer modifying existing step "${existingStepIds[0]}" in place (action "modify", originalText = its current hardenedText); insert a new step only if needed. Start hardenedText with the compact clauses, keep them within the first ${stageBudgetBytes} UTF-8 bytes, and retain every existing clause that satisfies a passing gate instead of deleting it.`
         : `Insert one ${stage} step (action "insert", omit originalText). Start hardenedText with the compact clauses and keep them within the first ${stageBudgetBytes} UTF-8 bytes.`;
     const gates = gateIdsForStage.map((id) => ({ ...gateHardeningBriefs[id] }));
     plan.push({
@@ -533,6 +540,12 @@ function buildGemmaHardenInput(
     remaining -= cost;
   }
 
+  if (request.metrics.power < MIN_STATISTICAL_POWER) {
+    addOptionalLine(
+      `low_power: n=${request.params.replicatesPerGroup} power=${formatPercent(request.metrics.power)} <80%; increase simulationSpec.replicatesPerGroup substantially (2-96) with rand=1,batch=1,noEdge=1; target power>=80%.`,
+    );
+  }
+
   addOptionalLine("audit: 800-byte cap; each stage truncated; put cues first.");
 
   if (feedback.repairFeedback) {
@@ -623,9 +636,14 @@ function buildFullHardenInput(
   if (request.stepPatch) {
     constraints.push("For this follow-up, protocolSteps is a patch. Return only changed or new steps with stable IDs. Omitted IDs remain unchanged. If nothing changes, return one keep step.");
   }
+  if (request.metrics.power < MIN_STATISTICAL_POWER) {
+    constraints.push(
+      `Empirical power is ${formatPercent(request.metrics.power)} (< 80% target) at current replicatesPerGroup=${request.params.replicatesPerGroup}. Increase simulationSpec.replicatesPerGroup substantially (within 2-96) while keeping randomizedLayout, blockedByBatch, and excludeEdgeWells true, and hold assumedEffectSize, edgeEffectDriftPct, pipettingVariancePct, and alphaThreshold fixed so the 10,000-trial simulation can reach power >= 80%.`,
+    );
+  }
   if (feedback.protectedGateIds.length > 0) {
     constraints.push(
-      `Protected gates are already passing (${feedback.protectedGateIds.join(", ")}): preserve their existing commitments and step evidence; do not remove or weaken them while repairing failing gates.`,
+      `Protected gates are already passing (${feedback.protectedGateIds.join(", ")}): preserve their existing commitments and step evidence; do not remove, shorten, or replace clauses that satisfy them while repairing failing gates. When modifying a stage step, keep its existing passing-gate clauses and append the compact failing-gate clauses.`,
     );
   }
   if (feedback.repairFeedback) {
@@ -657,6 +675,15 @@ function buildFullHardenInput(
     allowedGateIds: [...gateIds],
     protocolSteps: request.protocolSteps,
   };
+  if (request.metrics.power < MIN_STATISTICAL_POWER) {
+    payload.powerRecovery = {
+      currentReplicatesPerGroup: request.params.replicatesPerGroup,
+      currentPower: request.metrics.power,
+      targetPower: MIN_STATISTICAL_POWER,
+      directive:
+        "Increase simulationSpec.replicatesPerGroup substantially (within 2-96) while keeping randomizedLayout, blockedByBatch, and excludeEdgeWells true, and keep assumedEffectSize, edgeEffectDriftPct, pipettingVariancePct, and alphaThreshold fixed so the 10,000-trial simulation can reach power >= 0.80.",
+    };
+  }
   if (protectedGateDetails.length > 0) {
     payload.protectedGateIds = feedback.protectedGateIds;
     payload.protectedGateDetails = protectedGateDetails;
