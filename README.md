@@ -128,4 +128,4 @@ The live production preset-cache run coalesced 20 first requests into one Decisi
 
 FalsifyLab's application code is original. Next.js (MIT), React (MIT), TypeScript (Apache-2.0), Tailwind CSS (MIT), Lucide (ISC), Zod (MIT), and the Google GenAI SDK (Apache-2.0) supply the application framework, UI primitives, schemas, and API transport. ESLint (MIT), Vitest (MIT), and Playwright (Apache-2.0) support verification. See `package-lock.json` for exact versions and transitive packages. Gemini is a hosted third-party API. Vercel is the intended hosting platform.
 
-See [Acceptance verification](VERIFICATION.md) for check results and [Development status](DEVELOPMENT_STATUS.md) for the implementation record.
+See [Acceptance verification](VERIFICATION.md) for check results.

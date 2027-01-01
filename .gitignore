@@ -15,3 +15,10 @@ orchestration/state.json
 .vinext/
 .cloudflare/
 .dev.vars*
+
+# Local agent & orchestration artifacts
+AGENTS.md
+CODEX_PROMPT.md
+CURSOR_PROMPT.md
+DEVELOPMENT_STATUS.md
+orchestration/
