@@ -2,8 +2,8 @@ export const GEMINI_API_VERSION = "v1beta";
 export const DECISION_MODEL_ID = "gemini-decision-2";
 
 export const REASONING_MODEL_IDS = [
-  "gemini-helium",
   "gemini-4-hydrogen",
+  "gemini-helium",
   "gemini-3.5-flash-lite",
   "gemma-4-31b-it",
   "gemma-4-26b-a4b-it",
@@ -11,25 +11,30 @@ export const REASONING_MODEL_IDS = [
 
 export type ReasoningModelId = (typeof REASONING_MODEL_IDS)[number];
 
+export type ReasoningThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
+
 export interface ReasoningTier {
   id: ReasoningModelId;
   /** Whether the Interactions API may store this turn for same-model continuation. */
   store: boolean;
   /** Hosted Gemma models receive a byte-bounded prompt. */
   hostedGemma: boolean;
+  /** Lower supported thinking depth for faster structured responses. */
+  thinkingLevel?: ReasoningThinkingLevel;
 }
 
 export const REASONING_TIERS: readonly ReasoningTier[] = [
-  { id: "gemini-helium", store: true, hostedGemma: false },
-  { id: "gemini-4-hydrogen", store: true, hostedGemma: false },
-  { id: "gemini-3.5-flash-lite", store: true, hostedGemma: false },
+  // Start with a fast reasoning model instead of a high-thinking Helium lead-in.
+  { id: "gemini-4-hydrogen", store: true, hostedGemma: false, thinkingLevel: "low" },
+  { id: "gemini-helium", store: true, hostedGemma: false, thinkingLevel: "low" },
+  { id: "gemini-3.5-flash-lite", store: true, hostedGemma: false, thinkingLevel: "low" },
   { id: "gemma-4-31b-it", store: false, hostedGemma: true },
   { id: "gemma-4-26b-a4b-it", store: false, hostedGemma: true },
 ];
 
 export const SDK_REQUEST_TIMEOUT_MS = 30_000;
 export const DECISION_CALL_TIMEOUT_MS = 10_000;
-export const INTERACTION_CALL_TIMEOUT_MS = 25_000;
+export const INTERACTION_CALL_TIMEOUT_MS = 20_000;
 export const GEMINI_OUTPUT_BUDGET = 12288;
 export const GEMMA_OUTPUT_BUDGET = 4096;
 
@@ -41,7 +46,7 @@ export const TRUNCATION_MARKER = " [truncated]";
 export const MAX_OVERLOAD_RETRIES = 2;
 export const RETRY_BASE_DELAY_MS = 200;
 export const RETRY_MAX_DELAY_MS = 1000;
-export const CASCADE_DEADLINE_MS = 55_000;
+export const CASCADE_DEADLINE_MS = 45_000;
 
 export const AUDIT_CACHE_MAX_ENTRIES = 64;
 export const PROTOCOL_CACHE_MAX_ENTRIES = 32;

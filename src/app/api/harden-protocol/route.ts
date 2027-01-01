@@ -1,5 +1,11 @@
-import { hardenRequestSchema, type Telemetry } from "@/lib/contracts";
-import { contentHash, protocolCache, protocolInflight, withContentCache } from "@/lib/gemini/cache";
+import { hardenRequestSchema, type HardenedProtocolResponse, type Telemetry } from "@/lib/contracts";
+import {
+  contentHash,
+  protocolCache,
+  protocolInflight,
+  withContentCache,
+  type LiveResult,
+} from "@/lib/gemini/cache";
 import { requireGeminiApiKey } from "@/lib/gemini/client";
 import {
   elapsedMs,
@@ -9,12 +15,23 @@ import {
   toErrorResponse,
 } from "@/lib/gemini/http";
 import { isExactUntouchedPreset } from "@/lib/gemini/preset-match";
-import { runReasoningCascade } from "@/lib/gemini/reasoning";
+import { runReasoningCascade, type ReasoningAttempt } from "@/lib/gemini/reasoning";
 import { attachSessionCookie, resolveRequestSession } from "@/lib/gemini/session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+// Local intersection until the optional telemetry fields land in contracts.ts.
+type ReasoningTelemetry = Telemetry & {
+  thoughtTokens?: number | null;
+  attempts?: ReasoningAttempt[];
+};
+
+interface HardenLiveResult extends LiveResult<HardenedProtocolResponse> {
+  thoughtTokens: number | null;
+  attempts: ReasoningAttempt[];
+}
 
 export async function POST(request: Request): Promise<Response> {
   const startedAt = performance.now();
@@ -34,7 +51,7 @@ export async function POST(request: Request): Promise<Response> {
       cacheKey,
       cache: protocolCache,
       inflight: protocolInflight,
-      compute: async () => {
+      compute: async (): Promise<HardenLiveResult> => {
         const continuation =
           parsed.previousInteractionId && parsed.previousModel
             ? {
@@ -53,17 +70,29 @@ export async function POST(request: Request): Promise<Response> {
           modelId: live.modelId,
           outputTokens: live.outputTokens,
           interactionId: live.interactionId,
+          thoughtTokens: live.thoughtTokens,
+          attempts: live.attempts,
         };
       },
     });
 
     const sharedResponse = outcome.cacheStatus === "hit" || outcome.cacheStatus === "shared";
-    const telemetry: Telemetry = {
+    const liveOutcome = outcome.cacheStatus === "miss" || outcome.cacheStatus === "bypass";
+    const liveResult = outcome.result as Partial<HardenLiveResult>;
+    // Cache hits/shares retain only original cache provenance; per-attempt
+    // latency/status telemetry is only reported for calls made by this request.
+    const telemetry: ReasoningTelemetry = {
       modelId: outcome.result.modelId,
       latencyMs: elapsedMs(startedAt),
       cacheStatus: outcome.cacheStatus,
       outputTokens: outcome.result.outputTokens,
       interactionId: sharedResponse ? null : outcome.result.interactionId,
+      ...(liveOutcome
+        ? {
+            thoughtTokens: liveResult.thoughtTokens ?? null,
+            attempts: liveResult.attempts ?? [],
+          }
+        : {}),
     };
     return attachSessionCookie(successResponse(outcome.result.data, telemetry), session, request);
   } catch (error) {

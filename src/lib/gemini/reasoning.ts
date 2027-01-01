@@ -8,11 +8,13 @@ import {
   GEMMA_OUTPUT_BUDGET,
   REASONING_SYSTEM_INSTRUCTION,
   REASONING_TIERS,
+  type ReasoningThinkingLevel,
   type ReasoningTier,
 } from "./config";
 import { registerStoredInteraction, resolveStoredContinuation } from "./continuation";
 import {
   ApiFailure,
+  getErrorStatus,
   isAuthError,
   isClearUnsupportedModelError,
   isRetryableOverload,
@@ -30,7 +32,12 @@ import {
 interface InteractionTurnLike {
   id?: unknown;
   output_text?: unknown;
-  usage?: { total_output_tokens?: unknown } | undefined;
+  usage?:
+    | {
+        total_output_tokens?: unknown;
+        total_thought_tokens?: unknown;
+      }
+    | undefined;
 }
 
 export interface ReasoningContinuation {
@@ -38,14 +45,79 @@ export interface ReasoningContinuation {
   previousModel: string;
 }
 
+export type ReasoningAttemptOutcome =
+  | "success"
+  | "timeout"
+  | "overload"
+  | "invalid"
+  | "error";
+
+export interface ReasoningAttempt {
+  modelId: string;
+  latencyMs: number;
+  outcome: ReasoningAttemptOutcome;
+  status?: number;
+}
+
 export interface ReasoningSuccess {
   data: HardenedProtocolResponse;
   modelId: string;
   outputTokens: number | null;
+  thoughtTokens: number | null;
+  attempts: ReasoningAttempt[];
   interactionId: string | null;
 }
 
 type TierFailure = "overloaded" | "unsupported" | "error";
+
+function elapsedSince(startedAt: number): number {
+  return Math.max(0, Math.round(performance.now() - startedAt));
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as Record<string, unknown>;
+  if (record.name === "TimeoutError" || record.name === "AbortError") return true;
+  if (typeof record.message === "string" && /timed?\s*out|timeout/i.test(record.message)) {
+    return true;
+  }
+  const status = getErrorStatus(error);
+  return status === 408 || status === 504;
+}
+
+function failureOutcome(error: unknown): ReasoningAttemptOutcome {
+  if (isRetryableOverload(error)) return "overload";
+  if (isTimeoutError(error)) return "timeout";
+  return "error";
+}
+
+/**
+ * Preserve the default fast tier order, except when a hardening turn carries a
+ * browser-bound stored interaction for a fallback tier. In that case, retry
+ * that same tier first so its stored interaction can be continued without
+ * repeating slower upstream fallbacks. Invalid or unbound IDs never reorder.
+ */
+function orderedReasoningTiers(
+  jobKind: ReasoningJob["kind"],
+  continuation: ReasoningContinuation | undefined,
+  sessionId: string,
+): readonly ReasoningTier[] {
+  if (jobKind !== "harden" || !continuation || !sessionId) return REASONING_TIERS;
+  const index = REASONING_TIERS.findIndex(
+    (tier) => tier.store && tier.id === continuation.previousModel,
+  );
+  if (index <= 0) return REASONING_TIERS;
+  const previousTier = REASONING_TIERS[index];
+  const bound = resolveStoredContinuation(
+    continuation.previousInteractionId,
+    continuation.previousModel,
+    previousTier.id,
+    previousTier.store,
+    sessionId,
+  );
+  if (!bound) return REASONING_TIERS;
+  return [previousTier, ...REASONING_TIERS.filter((tier) => tier.id !== previousTier.id)];
+}
 
 function buildInteractionParams(
   tier: ReasoningTier,
@@ -53,11 +125,16 @@ function buildInteractionParams(
   input: string,
   continuationId: string | null,
 ) {
-  const generationConfig: { max_output_tokens: number; thinking_level?: "high" } = {
+  const generationConfig: {
+    max_output_tokens: number;
+    thinking_level?: ReasoningThinkingLevel;
+  } = {
     // Interactions counts thought and visible output together against this budget.
     max_output_tokens: tier.hostedGemma ? GEMMA_OUTPUT_BUDGET : GEMINI_OUTPUT_BUDGET,
   };
-  if (!tier.hostedGemma) generationConfig.thinking_level = "high";
+  if (!tier.hostedGemma && tier.thinkingLevel) {
+    generationConfig.thinking_level = tier.thinkingLevel;
+  }
 
   return {
     model: tier.id,
@@ -107,9 +184,11 @@ export async function runReasoningCascade(
 ): Promise<ReasoningSuccess> {
   const client = createGeminiClient(apiKey);
   const failures: TierFailure[] = [];
+  const attempts: ReasoningAttempt[] = [];
   const deadline = Date.now() + CASCADE_DEADLINE_MS;
+  const tiers = orderedReasoningTiers(job.kind, continuation, sessionId);
 
-  for (const tier of REASONING_TIERS) {
+  for (const tier of tiers) {
     if (Date.now() >= deadline) throw deadlineFailure();
 
     const storeEnabled = job.kind === "harden" ? tier.store : false;
@@ -129,34 +208,50 @@ export async function runReasoningCascade(
     let validationError: string | undefined;
     let tierFailure: TierFailure | null = null;
     let authFailed = false;
+    let lastAttemptLatencyMs = 0;
 
     while (true) {
       if (Date.now() >= deadline) throw deadlineFailure();
 
       const input = buildReasoningInput(job, tier.hostedGemma, validationError);
       let turn: InteractionTurnLike | null = null;
-      let callError: unknown = null;
 
       while (true) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw deadlineFailure();
         const attemptTimeout = Math.min(INTERACTION_CALL_TIMEOUT_MS, remaining);
         const attempt = createSdkAttempt(attemptTimeout);
+        const attemptStartedAt = performance.now();
+        let response: InteractionTurnLike | null = null;
+        let callError: unknown = null;
+
         try {
-          const response = await attempt.run(
+          const result = await attempt.run(
             client.interactions.create(
               buildInteractionParams(tier, storeEnabled, input, continuationId),
               attempt.options,
             ),
           );
-          turn = response as unknown as InteractionTurnLike;
+          response = result as unknown as InteractionTurnLike;
         } catch (error) {
           callError = error;
         } finally {
           attempt.clear();
         }
+        lastAttemptLatencyMs = elapsedSince(attemptStartedAt);
 
-        if (turn !== null) break;
+        if (response !== null) {
+          turn = response;
+          break;
+        }
+
+        const status = getErrorStatus(callError);
+        attempts.push({
+          modelId: tier.id,
+          latencyMs: lastAttemptLatencyMs,
+          outcome: failureOutcome(callError),
+          ...(status !== null ? { status } : {}),
+        });
 
         if (isRetryableOverload(callError)) {
           if (quotaRetries < MAX_OVERLOAD_RETRIES) {
@@ -198,6 +293,11 @@ export async function runReasoningCascade(
       }
 
       const validation = extractValidatedProtocol(turn.output_text);
+      attempts.push({
+        modelId: tier.id,
+        latencyMs: lastAttemptLatencyMs,
+        outcome: validation.ok ? "success" : "invalid",
+      });
       if (validation.ok) {
         let interactionId: string | null = null;
         if (storeEnabled && typeof turn.id === "string" && turn.id.trim().length > 0) {
@@ -208,10 +308,16 @@ export async function runReasoningCascade(
         const outputTokens = toOutputTokens(
           usage && typeof usage === "object" ? usage.total_output_tokens : undefined,
         );
+        // Verified Interactions API usage field in @google/genai v3.12.
+        const thoughtTokens = toOutputTokens(
+          usage && typeof usage === "object" ? usage.total_thought_tokens : undefined,
+        );
         return {
           data: validation.data,
           modelId: tier.id,
           outputTokens,
+          thoughtTokens,
+          attempts,
           interactionId,
         };
       }

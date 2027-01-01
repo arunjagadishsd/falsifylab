@@ -6,6 +6,8 @@ import { buildDecisionQuestions, integrityGates } from "../integrity-gates";
 import { truncateUtf8, utf8ByteLength } from "./audit";
 import { ContentLruCache, canonicalJson, contentHash } from "./cache";
 import {
+  CASCADE_DEADLINE_MS,
+  INTERACTION_CALL_TIMEOUT_MS,
   MAX_AUDIT_INPUT_BYTES,
   MAX_BODY_BYTES,
   MAX_GEMMA_PROMPT_BYTES,
@@ -224,6 +226,7 @@ function interactionTurn(
     outputText?: string | null;
     outputObject?: unknown;
     tokens?: number | null;
+    thoughtTokens?: number | null;
   } = {},
 ): Record<string, unknown> {
   const turn: Record<string, unknown> = {
@@ -237,12 +240,22 @@ function interactionTurn(
   } else {
     turn.output_text = JSON.stringify(validProtocol());
   }
-  if (options.tokens === null) {
-    turn.usage = {};
-  } else {
-    turn.usage = { total_output_tokens: options.tokens ?? 123 };
+  const usage: Record<string, unknown> = {};
+  if (options.tokens !== null) {
+    usage.total_output_tokens = options.tokens ?? 123;
   }
+  if (options.thoughtTokens !== undefined) {
+    usage.total_thought_tokens = options.thoughtTokens;
+  }
+  turn.usage = usage;
   return turn;
+}
+
+interface AttemptTelemetry {
+  modelId: string;
+  latencyMs: number;
+  outcome: string;
+  status?: number;
 }
 
 function queuedInteraction(...responses: Array<Record<string, unknown> | Error>): void {
@@ -565,8 +578,8 @@ describe("audit route", () => {
 });
 
 describe("harden-protocol route", () => {
-  it("returns strict hardened JSON with observed telemetry and the stored Helium request shape", async () => {
-    queuedInteraction(interactionTurn({ id: "int_test_1", tokens: 123 }));
+  it("returns strict hardened JSON with observed telemetry and the stored Hydrogen request shape", async () => {
+    queuedInteraction(interactionTurn({ id: "int_test_1", tokens: 123, thoughtTokens: 45 }));
 
     const response = await hardenPost(makeRequest("/api/harden-protocol", hardenBody()));
     expect(response.status).toBe(200);
@@ -575,12 +588,23 @@ describe("harden-protocol route", () => {
     expect(body.data).toEqual(validProtocol());
     expect(body.telemetry).toEqual(
       expect.objectContaining({
-        modelId: "gemini-helium",
+        modelId: "gemini-4-hydrogen",
         cacheStatus: "miss",
         outputTokens: 123,
+        thoughtTokens: 45,
         interactionId: "int_test_1",
+        attempts: [
+          expect.objectContaining({
+            modelId: "gemini-4-hydrogen",
+            outcome: "success",
+          }),
+        ],
       }),
     );
+    const attempts = (body.telemetry as { attempts: AttemptTelemetry[] }).attempts;
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].latencyMs).toBeGreaterThanOrEqual(0);
+    expect(attempts[0].status).toBeUndefined();
     expect((body.telemetry as { latencyMs: number }).latencyMs).toBeGreaterThanOrEqual(0);
 
     expect(sdk.constructorSpy).toHaveBeenCalledWith(
@@ -593,10 +617,10 @@ describe("harden-protocol route", () => {
     const calls = interactionCalls();
     expect(calls).toHaveLength(1);
     const [requestBody, options] = calls[0];
-    expect(requestBody.model).toBe("gemini-helium");
+    expect(requestBody.model).toBe("gemini-4-hydrogen");
     expect(requestBody.store).toBe(true);
     expect(requestBody.previous_interaction_id).toBeUndefined();
-    expect(requestBody.generation_config.thinking_level).toBe("high");
+    expect(requestBody.generation_config.thinking_level).toBe("low");
     expect(requestBody.generation_config.max_output_tokens).toBeGreaterThan(0);
     expect(requestBody.response_format.type).toBe("text");
     expect(requestBody.response_format.mime_type).toBe("application/json");
@@ -781,21 +805,29 @@ describe("harden-protocol route", () => {
 
   it("retries once with validation feedback after invalid JSON then succeeds", async () => {
     queuedInteraction(
-      interactionTurn({ id: "int_bad", outputText: "not json", tokens: 5 }),
-      interactionTurn({ id: "int_good", tokens: 77 }),
+      interactionTurn({ id: "int_bad", outputText: "not json", tokens: 5, thoughtTokens: 4 }),
+      interactionTurn({ id: "int_good", tokens: 77, thoughtTokens: 12 }),
     );
 
     const response = await hardenPost(makeRequest("/api/harden-protocol", hardenBody()));
     expect(response.status).toBe(200);
     const body = await readJson(response);
     expect(body.telemetry).toEqual(
-      expect.objectContaining({ interactionId: "int_good", outputTokens: 77 }),
+      expect.objectContaining({
+        interactionId: "int_good",
+        outputTokens: 77,
+        thoughtTokens: 12,
+        attempts: [
+          expect.objectContaining({ modelId: "gemini-4-hydrogen", outcome: "invalid" }),
+          expect.objectContaining({ modelId: "gemini-4-hydrogen", outcome: "success" }),
+        ],
+      }),
     );
 
     const calls = interactionCalls();
     expect(calls).toHaveLength(2);
-    expect(calls[0][0].model).toBe("gemini-helium");
-    expect(calls[1][0].model).toBe("gemini-helium");
+    expect(calls[0][0].model).toBe("gemini-4-hydrogen");
+    expect(calls[1][0].model).toBe("gemini-4-hydrogen");
     expect(calls[0][0].input).not.toContain("validationFeedback");
     expect(calls[1][0].input).toContain("validationFeedback");
     expect(calls[1][0].input).toContain("Invalid JSON");
@@ -820,19 +852,19 @@ describe("harden-protocol route", () => {
     );
     const calls = interactionCalls();
     expect(calls).toHaveLength(2);
-    expect(calls.every(([requestBody]) => requestBody.model === "gemini-helium")).toBe(true);
+    expect(calls.every(([requestBody]) => requestBody.model === "gemini-4-hydrogen")).toBe(true);
   });
 
   it("skips tiers on clear unsupported 400 and 404 without quota retries", async () => {
     sdk.interactionCreate.mockImplementation(async (params: { model: string }) => {
-      if (params.model === "gemini-helium") {
-        throw statusError(400, "Model gemini-helium is not supported for this API version.");
-      }
       if (params.model === "gemini-4-hydrogen") {
         throw statusError(404, "models/gemini-4-hydrogen not found");
       }
+      if (params.model === "gemini-helium") {
+        throw statusError(400, "Model gemini-helium is not supported for this API version.");
+      }
       if (params.model === "gemini-3.5-flash-lite") {
-        return interactionTurn({ id: "int_lite", tokens: 55 });
+        return interactionTurn({ id: "int_lite", tokens: 55, thoughtTokens: 9 });
       }
       throw new Error("unexpected model");
     });
@@ -845,11 +877,17 @@ describe("harden-protocol route", () => {
         modelId: "gemini-3.5-flash-lite",
         interactionId: "int_lite",
         outputTokens: 55,
+        thoughtTokens: 9,
+        attempts: [
+          expect.objectContaining({ modelId: "gemini-4-hydrogen", outcome: "error", status: 404 }),
+          expect.objectContaining({ modelId: "gemini-helium", outcome: "error", status: 400 }),
+          expect.objectContaining({ modelId: "gemini-3.5-flash-lite", outcome: "success" }),
+        ],
       }),
     );
     expect(interactionCalls().map(([requestBody]) => requestBody.model)).toEqual([
-      "gemini-helium",
       "gemini-4-hydrogen",
+      "gemini-helium",
       "gemini-3.5-flash-lite",
     ]);
   });
@@ -860,10 +898,10 @@ describe("harden-protocol route", () => {
     const models: string[] = [];
     sdk.interactionCreate.mockImplementation(async (params: { model: string }) => {
       models.push(params.model);
-      if (params.model === "gemini-helium") throw statusError(429, "quota");
       if (params.model === "gemini-4-hydrogen") throw statusError(503, "overloaded");
+      if (params.model === "gemini-helium") throw statusError(429, "quota");
       if (params.model === "gemini-3.5-flash-lite") {
-        return interactionTurn({ id: "int_lite", tokens: 42 });
+        return interactionTurn({ id: "int_lite", tokens: 42, thoughtTokens: 6 });
       }
       throw new Error("unexpected model");
     });
@@ -878,15 +916,38 @@ describe("harden-protocol route", () => {
         modelId: "gemini-3.5-flash-lite",
         interactionId: "int_lite",
         outputTokens: 42,
+        thoughtTokens: 6,
       }),
     );
+    const attempts = (body.telemetry as { attempts: AttemptTelemetry[] }).attempts;
+    expect(attempts.map((attempt) => attempt.modelId)).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-helium",
+      "gemini-helium",
+      "gemini-helium",
+      "gemini-3.5-flash-lite",
+    ]);
+    expect(attempts.map((attempt) => attempt.outcome)).toEqual([
+      "overload",
+      "overload",
+      "overload",
+      "overload",
+      "overload",
+      "overload",
+      "success",
+    ]);
+    expect(attempts.slice(0, 3).every((attempt) => attempt.status === 503)).toBe(true);
+    expect(attempts.slice(3, 6).every((attempt) => attempt.status === 429)).toBe(true);
+    expect(attempts.every((attempt) => attempt.latencyMs >= 0)).toBe(true);
     expect(models).toEqual([
-      "gemini-helium",
-      "gemini-helium",
-      "gemini-helium",
       "gemini-4-hydrogen",
       "gemini-4-hydrogen",
       "gemini-4-hydrogen",
+      "gemini-helium",
+      "gemini-helium",
+      "gemini-helium",
       "gemini-3.5-flash-lite",
     ]);
   });
@@ -920,7 +981,7 @@ describe("harden-protocol route", () => {
         ).toBeLessThanOrEqual(MAX_GEMMA_PROMPT_BYTES);
       } else {
         expect(requestBody.store).toBe(true);
-        expect(requestBody.generation_config.thinking_level).toBe("high");
+        expect(requestBody.generation_config.thinking_level).toBe("low");
       }
       expect(requestBody.previous_interaction_id).toBeUndefined();
     }
@@ -953,8 +1014,8 @@ describe("harden-protocol route", () => {
 
     const calls = interactionCalls();
     expect(calls.map(([requestBody]) => requestBody.model)).toEqual([
-      "gemini-helium",
       "gemini-4-hydrogen",
+      "gemini-helium",
       "gemini-3.5-flash-lite",
       "gemma-4-31b-it",
     ]);
@@ -1001,8 +1062,8 @@ describe("harden-protocol route", () => {
       }),
     );
     expect(models).toEqual([
-      "gemini-helium",
       "gemini-4-hydrogen",
+      "gemini-helium",
       "gemini-3.5-flash-lite",
       "gemma-4-31b-it",
       "gemma-4-31b-it",
@@ -1028,34 +1089,44 @@ describe("harden-protocol route", () => {
     };
   }
 
-  it("continues stored state only for the bound model and preserves context on tier switch", async () => {
-    queuedInteraction(interactionTurn({ id: "int_bound_1", tokens: 10 }));
+  it("prioritizes a bound previous tier and preserves context on tier switch", async () => {
+    sdk.interactionCreate.mockImplementation(async (params: { model: string }) => {
+      if (params.model === "gemini-4-hydrogen") {
+        throw statusError(404, "model not found");
+      }
+      if (params.model === "gemini-helium") {
+        return interactionTurn({ id: "int_bound_1", tokens: 10 });
+      }
+      throw new Error("unexpected model");
+    });
     const first = await hardenPost(makeRequest("/api/harden-protocol", hardenBody()));
     expect(first.status).toBe(200);
     const sessionCookie = sessionCookiePair(first);
-    expect(
-      ((await readJson(first)).telemetry as { interactionId: string | null }).interactionId,
-    ).toBe("int_bound_1");
+    const firstBody = await readJson(first);
+    expect(firstBody.telemetry).toEqual(
+      expect.objectContaining({
+        modelId: "gemini-helium",
+        interactionId: "int_bound_1",
+      }),
+    );
+    expect(interactionCalls().map(([requestBody]) => requestBody.model)).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-helium",
+    ]);
 
     sdk.interactionCreate.mockReset();
     sdk.interactionCreate.mockImplementation(async (params: { model: string }) => {
       if (params.model === "gemini-helium") {
-        throw statusError(404, "model not found");
-      }
-      if (params.model === "gemini-4-hydrogen") {
         return interactionTurn({ id: "int_bound_2", tokens: 20 });
       }
       throw new Error("unexpected model");
     });
-
     const second = await hardenPost(
       makeRequest(
         "/api/harden-protocol",
         hardenBody({
           previousInteractionId: "int_bound_1",
           previousModel: "gemini-helium",
-          metrics: { power: 0.55, type1Error: 0.04 },
-          failingGateIds: ["power_calculation_present"],
         }),
         sessionCookie,
       ),
@@ -1064,17 +1135,53 @@ describe("harden-protocol route", () => {
     const secondBody = await readJson(second);
     expect(secondBody.telemetry).toEqual(
       expect.objectContaining({
-        modelId: "gemini-4-hydrogen",
+        modelId: "gemini-helium",
         interactionId: "int_bound_2",
         outputTokens: 20,
         cacheStatus: "bypass",
       }),
     );
+    const boundCalls = interactionCalls();
+    expect(boundCalls).toHaveLength(1);
+    expect(boundCalls[0][0].model).toBe("gemini-helium");
+    expect(boundCalls[0][0].previous_interaction_id).toBe("int_bound_1");
 
+    sdk.interactionCreate.mockReset();
+    sdk.interactionCreate.mockImplementation(async (params: { model: string }) => {
+      if (params.model === "gemini-helium") {
+        throw statusError(404, "model not found");
+      }
+      if (params.model === "gemini-4-hydrogen") {
+        return interactionTurn({ id: "int_bound_3", tokens: 30 });
+      }
+      throw new Error("unexpected model");
+    });
+    const third = await hardenPost(
+      makeRequest(
+        "/api/harden-protocol",
+        hardenBody({
+          previousInteractionId: "int_bound_2",
+          previousModel: "gemini-helium",
+          metrics: { power: 0.55, type1Error: 0.04 },
+          failingGateIds: ["power_calculation_present"],
+        }),
+        sessionCookie,
+      ),
+    );
+    expect(third.status).toBe(200);
+    const thirdBody = await readJson(third);
+    expect(thirdBody.telemetry).toEqual(
+      expect.objectContaining({
+        modelId: "gemini-4-hydrogen",
+        interactionId: "int_bound_3",
+        outputTokens: 30,
+        cacheStatus: "bypass",
+      }),
+    );
     const calls = interactionCalls();
     expect(calls).toHaveLength(2);
     expect(calls[0][0].model).toBe("gemini-helium");
-    expect(calls[0][0].previous_interaction_id).toBe("int_bound_1");
+    expect(calls[0][0].previous_interaction_id).toBe("int_bound_2");
     expect(calls[1][0].model).toBe("gemini-4-hydrogen");
     expect(calls[1][0].previous_interaction_id).toBeUndefined();
     expect(calls[1][0].input).toContain(
@@ -1082,6 +1189,46 @@ describe("harden-protocol route", () => {
     );
     expect(calls[1][0].input).toContain("power_calculation_present");
     expect(calls[1][0].input).toContain("0.55");
+  });
+
+  it("maps timeout and HTTP-status per-attempt telemetry while falling back", async () => {
+    sdk.interactionCreate.mockImplementation(async (params: { model: string }) => {
+      if (params.model === "gemini-4-hydrogen") {
+        throw Object.assign(new Error("Gemini request timed out."), {
+          name: "TimeoutError",
+        });
+      }
+      if (params.model === "gemini-helium") {
+        throw statusError(404, "model not found");
+      }
+      if (params.model === "gemini-3.5-flash-lite") {
+        return interactionTurn({ id: "int_lite", tokens: 18, thoughtTokens: 7 });
+      }
+      throw new Error("unexpected model");
+    });
+
+    const response = await hardenPost(makeRequest("/api/harden-protocol", hardenBody()));
+    expect(response.status).toBe(200);
+    const body = await readJson(response);
+    expect(body.telemetry).toEqual(
+      expect.objectContaining({
+        modelId: "gemini-3.5-flash-lite",
+        outputTokens: 18,
+        thoughtTokens: 7,
+        attempts: [
+          expect.objectContaining({ modelId: "gemini-4-hydrogen", outcome: "timeout" }),
+          expect.objectContaining({
+            modelId: "gemini-helium",
+            outcome: "error",
+            status: 404,
+          }),
+          expect.objectContaining({ modelId: "gemini-3.5-flash-lite", outcome: "success" }),
+        ],
+      }),
+    );
+    const attempts = (body.telemetry as { attempts: AttemptTelemetry[] }).attempts;
+    expect(attempts[0].status).toBeUndefined();
+    expect(attempts.every((attempt) => attempt.latencyMs >= 0)).toBe(true);
   });
 
   it("bounds the whole cascade and each per-tier request by the remaining deadline", async () => {
@@ -1098,13 +1245,19 @@ describe("harden-protocol route", () => {
 
     const calls = interactionCalls();
     expect(calls.map(([requestBody]) => requestBody.model)).toEqual([
-      "gemini-helium",
       "gemini-4-hydrogen",
+      "gemini-helium",
       "gemini-3.5-flash-lite",
     ]);
     const timeouts = calls.map(([, options]) => options.timeout_ms ?? 0);
-    expect(timeouts.every((timeout) => timeout > 0 && timeout <= 25_000)).toBe(true);
-    expect(timeouts[2]).toBeLessThanOrEqual(5_000);
+    expect(
+      timeouts.every((timeout) => timeout > 0 && timeout <= INTERACTION_CALL_TIMEOUT_MS),
+    ).toBe(true);
+    expect(timeouts).toEqual([
+      INTERACTION_CALL_TIMEOUT_MS,
+      INTERACTION_CALL_TIMEOUT_MS,
+      CASCADE_DEADLINE_MS - 2 * INTERACTION_CALL_TIMEOUT_MS,
+    ]);
   });
 
   it("ignores untrusted, cross-browser, or mismatched continuation IDs", async () => {
@@ -1129,16 +1282,18 @@ describe("harden-protocol route", () => {
       ),
     );
     expect(forged.status).toBe(200);
+    expect(interactionCalls()[1][0].model).toBe("gemini-4-hydrogen");
     expect(interactionCalls()[1][0].previous_interaction_id).toBeUndefined();
 
     const mismatch = await hardenPost(
       makeRequest(
         "/api/harden-protocol",
-        hardenBody({ previousInteractionId: "int_registered", previousModel: "gemini-4-hydrogen" }),
+        hardenBody({ previousInteractionId: "int_registered", previousModel: "gemini-helium" }),
         sessionCookie,
       ),
     );
     expect(mismatch.status).toBe(200);
+    expect(interactionCalls()[2][0].model).toBe("gemini-4-hydrogen");
     expect(interactionCalls()[2][0].previous_interaction_id).toBeUndefined();
 
     const otherBrowserBootstrap = await hardenPost(
@@ -1151,7 +1306,7 @@ describe("harden-protocol route", () => {
     const copiedCertificate = await hardenPost(
       makeRequest(
         "/api/harden-protocol",
-        hardenBody({ previousInteractionId: "int_registered", previousModel: "gemini-helium" }),
+        hardenBody({ previousInteractionId: "int_registered", previousModel: "gemini-4-hydrogen" }),
         otherBrowserCookie,
       ),
     );
@@ -1161,7 +1316,7 @@ describe("harden-protocol route", () => {
     const valid = await hardenPost(
       makeRequest(
         "/api/harden-protocol",
-        hardenBody({ previousInteractionId: "int_registered", previousModel: "gemini-helium" }),
+        hardenBody({ previousInteractionId: "int_registered", previousModel: "gemini-4-hydrogen" }),
         sessionCookie,
       ),
     );
@@ -1180,10 +1335,14 @@ describe("harden-protocol route", () => {
     const firstBody = await readJson(first);
     expect(firstBody.telemetry).toEqual(
       expect.objectContaining({
-        modelId: "gemini-helium",
+        modelId: "gemini-4-hydrogen",
         cacheStatus: "miss",
         interactionId: "int_cached",
         outputTokens: 44,
+        thoughtTokens: null,
+        attempts: [
+          expect.objectContaining({ modelId: "gemini-4-hydrogen", outcome: "success" }),
+        ],
       }),
     );
 
@@ -1192,18 +1351,24 @@ describe("harden-protocol route", () => {
     expect(secondBody.data).toEqual(firstBody.data);
     expect(secondBody.telemetry).toEqual(
       expect.objectContaining({
-        modelId: "gemini-helium",
+        modelId: "gemini-4-hydrogen",
         cacheStatus: "hit",
         interactionId: null,
         outputTokens: 44,
       }),
     );
+    expect(secondBody.telemetry).not.toHaveProperty("attempts");
+    expect(secondBody.telemetry).not.toHaveProperty("thoughtTokens");
     expect(sdk.interactionCreate).toHaveBeenCalledTimes(1);
 
     const edited = await hardenPost(makeRequest("/api/harden-protocol", bodyWithEditedProtocol()));
     const editedBody = await readJson(edited);
     expect(editedBody.telemetry).toEqual(
-      expect.objectContaining({ cacheStatus: "bypass", interactionId: "int_edited" }),
+      expect.objectContaining({
+        cacheStatus: "bypass",
+        interactionId: "int_edited",
+        attempts: [expect.objectContaining({ outcome: "success" })],
+      }),
     );
     expect(sdk.interactionCreate).toHaveBeenCalledTimes(2);
 
@@ -1242,6 +1407,17 @@ describe("harden-protocol route", () => {
     expect(ids.filter((id) => id === "int_shared")).toHaveLength(1);
     expect(ids.filter((id) => id === null)).toHaveLength(1);
     expect(concurrentA.data).toEqual(concurrentB.data);
+    const concurrentTelemetry = [concurrentA.telemetry, concurrentB.telemetry] as Array<
+      { cacheStatus: string; attempts?: AttemptTelemetry[]; thoughtTokens?: number | null }
+    >;
+    const missTelemetry = concurrentTelemetry.find((entry) => entry.cacheStatus === "miss");
+    const sharedTelemetry = concurrentTelemetry.find((entry) => entry.cacheStatus === "shared");
+    expect(missTelemetry?.attempts).toEqual([
+      expect.objectContaining({ modelId: "gemini-4-hydrogen", outcome: "success" }),
+    ]);
+    expect(missTelemetry?.thoughtTokens).toBeNull();
+    expect(sharedTelemetry).not.toHaveProperty("attempts");
+    expect(sharedTelemetry).not.toHaveProperty("thoughtTokens");
   });
 });
 
@@ -1257,7 +1433,7 @@ describe("compile-methods route", () => {
     expect(firstBody.data).toEqual(validProtocol());
     expect(firstBody.telemetry).toEqual(
       expect.objectContaining({
-        modelId: "gemini-helium",
+        modelId: "gemini-4-hydrogen",
         cacheStatus: "bypass",
         outputTokens: 66,
         interactionId: null,
@@ -1274,10 +1450,10 @@ describe("compile-methods route", () => {
 
     const calls = interactionCalls();
     for (const [requestBody] of calls) {
-      expect(requestBody.model).toBe("gemini-helium");
+      expect(requestBody.model).toBe("gemini-4-hydrogen");
       expect(requestBody.store).toBe(false);
       expect(requestBody.previous_interaction_id).toBeUndefined();
-      expect(requestBody.generation_config.thinking_level).toBe("high");
+      expect(requestBody.generation_config.thinking_level).toBe("low");
       expect(requestBody.input).toContain(
         "Preclinical methods: plate cells in fixed positions, treat groups sequentially, and compare endpoint means without randomization.",
       );
@@ -1301,7 +1477,7 @@ describe("compile-methods route", () => {
     const body = await readJson(response);
     expect(body.telemetry).toEqual(
       expect.objectContaining({
-        modelId: "gemini-helium",
+        modelId: "gemini-4-hydrogen",
         cacheStatus: "bypass",
         outputTokens: null,
         interactionId: null,
@@ -1310,7 +1486,7 @@ describe("compile-methods route", () => {
     const calls = interactionCalls();
     expect(calls).toHaveLength(2);
     expect(calls[1][0].input).toContain("validationFeedback");
-    expect(calls.every(([requestBody]) => requestBody.model === "gemini-helium")).toBe(true);
+    expect(calls.every(([requestBody]) => requestBody.model === "gemini-4-hydrogen")).toBe(true);
   });
 
   it("fails compile with invalid_response after one schema retry", async () => {
@@ -1327,7 +1503,7 @@ describe("compile-methods route", () => {
     );
     const calls = interactionCalls();
     expect(calls).toHaveLength(2);
-    expect(calls.every(([requestBody]) => requestBody.model === "gemini-helium")).toBe(true);
+    expect(calls.every(([requestBody]) => requestBody.model === "gemini-4-hydrogen")).toBe(true);
   });
 
   it("bounds hosted Gemma compile prompts to 2500 UTF-8 bytes", async () => {
@@ -1354,6 +1530,12 @@ describe("compile-methods route", () => {
     );
     const calls = interactionCalls();
     expect(calls).toHaveLength(4);
+    expect(calls.map(([requestBody]) => requestBody.model)).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-helium",
+      "gemini-3.5-flash-lite",
+      "gemma-4-31b-it",
+    ]);
     const [gemmaBody] = calls[3];
     expect(gemmaBody.model).toBe("gemma-4-31b-it");
     expect(gemmaBody.store).toBe(false);
