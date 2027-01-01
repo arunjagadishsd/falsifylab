@@ -1,7 +1,7 @@
 import { effectiveType1Ceiling } from "@/lib/protocol-loop";
 import type { HardeningSnapshot } from "./workbench-model";
 import { HARDENING_TARGETS } from "./workbench-model";
-import { formatPercent, formatSignedPercent } from "./workbench-format";
+import { formatPercent, formatSignedPercent, monteCarloInterval } from "./workbench-format";
 
 export type RowTone = "ok" | "bad" | "idle";
 
@@ -68,6 +68,15 @@ export function buildComparisonRows(
       ? `${sampleDelta >= 0 ? "+" : ""}${sampleDelta} (${sampleRatio.toFixed(2)}×)`
       : "—";
 
+  const powerCi = after ? monteCarloInterval(after.power, after.trials) : null;
+  const type1Ci = after ? monteCarloInterval(after.type1Error, after.trials) : null;
+  const powerBorderline = Boolean(
+    after && powerTone === "ok" && powerCi && powerCi[0] < HARDENING_TARGETS.power,
+  );
+  const type1Borderline = Boolean(
+    after && type1Tone === "ok" && type1Ci && type1Ci[1] > type1Ceiling,
+  );
+
   return [
     {
       key: "sample-size",
@@ -91,7 +100,13 @@ export function buildComparisonRows(
       after: after ? formatPercent(after.power, 1) : "—",
       delta: before && after ? formatSignedPercent(after.power - before.power, 1) : "—",
       tone: powerTone,
-      note: after ? (powerTone === "ok" ? "Meets target" : "Below target") : "No hardened run yet",
+      note: after
+        ? powerTone === "ok"
+          ? powerBorderline
+            ? "Meets target (borderline 95% CI)"
+            : "Meets target"
+          : "Below target"
+        : "No hardened run yet",
     },
     {
       key: "type1",
@@ -103,7 +118,9 @@ export function buildComparisonRows(
       tone: type1Tone,
       note: after
         ? type1Tone === "ok"
-          ? "Within ceiling"
+          ? type1Borderline
+            ? "Within ceiling (borderline 95% CI)"
+            : "Within ceiling"
           : "Exceeds ceiling"
         : "No hardened run yet",
     },

@@ -300,4 +300,73 @@ describe("reconcileAuditGates", () => {
       "ungrounded model pass rejected",
     );
   });
+
+  it("handles the non-biological LED experiment with lumens, pilot effect size, and dropout buffer", () => {
+    const ledRequest: AuditRequest = {
+      presetId: "custom",
+      params: {
+        ...presets[0].params,
+        replicatesPerGroup: 26,
+        assumedEffectSize: 0.8,
+        alphaThreshold: 0.05,
+        randomizedLayout: true,
+        blockedByBatch: true,
+        excludeEdgeWells: false,
+        multipleTestingCorrection: "none",
+      },
+      protocolSteps: [
+        {
+          stepId: "led-1",
+          stage: "layout",
+          action: "keep",
+          hardenedText:
+            "Compare two LED brands with 26 independent units per group. Randomized positions and batch blocking. Two-unit dropout buffer within n=26.",
+          mitigatesGateIds: [],
+        },
+        {
+          stepId: "led-2",
+          stage: "readout",
+          action: "keep",
+          hardenedText: "Brightness measured in lumens. Effect size d=0.8 derived from a pilot.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+
+    expect(isNonBiologicalProtocol(ledRequest)).toBe(true);
+    const reconciled = reconcileAuditGates(emptyAudit(), ledRequest);
+    const byId = new Map(reconciled.gates.map((gate) => [gate.gateId, gate]));
+
+    expect(byId.get("effect_size_justified")?.passed).toBe(true);
+    expect(byId.get("effect_size_justified")?.evidence).toContain("derived from a pilot");
+    expect(byId.get("units_normalized")?.passed).toBe(true);
+    expect(byId.get("units_normalized")?.evidence).toContain("Brightness measured in lumens");
+
+    for (const bioGate of NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS) {
+      expect(byId.get(bioGate)?.applicable).toBe(false);
+      expect(byId.get(bioGate)?.source).toBe("not_applicable");
+    }
+  });
+
+  it("keeps nonBiological: true sticky even if later text mentions reagent or buffer", () => {
+    const lockedLed: AuditRequest = {
+      presetId: "custom",
+      nonBiological: true,
+      params: presets[0].params,
+      protocolSteps: [
+        {
+          stepId: "s1",
+          stage: "prep",
+          action: "modify",
+          hardenedText: "Verify optical calibration reagent buffer checklist.",
+          mitigatesGateIds: [],
+        },
+      ],
+    };
+    expect(isNonBiologicalProtocol(lockedLed)).toBe(true);
+    const reconciled = reconcileAuditGates(emptyAudit(), lockedLed);
+    for (const bioGate of NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS) {
+      expect(reconciled.gates.find((g) => g.gateId === bioGate)?.applicable).toBe(false);
+    }
+  });
 });

@@ -128,7 +128,7 @@ const gateCueDefinitions: Record<GateId, GateCueDefinition> = {
     mode: "planned-safeguard",
   },
   attrition_margin_included: {
-    cue: "Attrition allowance: reserve planned dropout buffer within target N",
+    cue: "Attrition allowance: reserve planned dropout margin within target N",
     mode: "planned-safeguard",
   },
   statistical_power_adequacy: {

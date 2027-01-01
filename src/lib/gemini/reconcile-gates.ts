@@ -6,6 +6,7 @@ interface GateEvidenceRule {
   negative?: RegExp;
   contradiction?: RegExp;
   placeholder?: RegExp;
+  topic?: RegExp;
   allowSafeNegation?: RegExp;
   paramCheck?: (request: AuditRequest) => string | null;
 }
@@ -19,7 +20,7 @@ const GENERAL_NEGATION_RE =
   /\b(no|not|none|never|without|absent|missing|lack\w*|omitted|unblinded|unblocked|unadjusted|unmitigated|unverified|unjustified|cannot|does\s+not|do\s+not|did\s+not|fail\w*\s+to)\b/i;
 
 const BIOLOGICAL_KEYWORD_RE =
-  /\b(cell|cells|strain|yeast|bacteria|algae|mouse|mice|rat|tissue|culture|media|medium|serum|pcr|qpcr|rna|dna|protein|antibody|enzyme|viability|drug|compound|solvent|dmso|buffer|reagent|incubator)\b/i;
+  /\b(cell|cells|strain|yeast|bacteria|algae|mouse|mice|rat|tissue|culture|media|medium|serum|pcr|qpcr|rna|dna|protein|antibody|enzyme|viability|drug|compound|solvent|dmso|reagent|incubator|pbs|lysis\s+buffer|assay\s+buffer|tris\s+buffer|hepes\s+buffer|reaction\s+buffer|elution\s+buffer)\b/i;
 
 export const NON_BIOLOGICAL_INAPPLICABLE_GATE_IDS: readonly GateId[] = [
   "cell_or_strain_verified",
@@ -39,9 +40,10 @@ const NON_BIOLOGICAL_INAPPLICABLE_SET = new Set<GateId>(
  * as non-biological when it contains no biological/wet-lab keywords.
  */
 export function isNonBiologicalProtocol(
-  request: Pick<AuditRequest, "presetId" | "protocolSteps">,
+  request: Pick<AuditRequest, "presetId" | "protocolSteps" | "nonBiological">,
 ): boolean {
   if (request.presetId !== "custom") return false;
+  if (request.nonBiological === true) return true;
   const fullText = request.protocolSteps
     .map((step) => step.hardenedText)
     .filter((text) => text.trim().length > 0)
@@ -160,10 +162,11 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
   },
   effect_size_justified: {
     positive:
-      /(?=.*\b(effect\s+size|cohen'?s?\s*d|d\s*=\s*0?\.\d+)\b)(?=.*\b(pilot\s+data|prior\s+data|published|literature|prospective\s+(calculation|simulation)|model[- ]derived\s+assumption|modeled\s+power)\b)/i,
+      /(?=.*\b(effect\s+size|cohen'?s?\s*d|d\s*=\s*0?\.\d+)\b)(?=.*\b(pilot(?:\s+(?:data|study|run|test|experiment|measurements?|estimate))?|prior(?:\s+(?:data|study|work|literature|experiment|measurements?|estimate))?|published|literature|historical\s+data|prospective\s+(?:calculation|simulation)|model[- ]derived\s+assumption|modeled\s+power)\b)/i,
     negative: /\b(without\s+justification|unjustified|effect\s+size\s+missing|no\s+pilot|no\s+prior)\b/i,
     contradiction:
       /\b(no|without|absent|missing|lack\w*)\b[^.;|]{0,40}\b(pilot|prior\s+data|justification|effect[- ]size\s+basis)\b/i,
+    topic: /\b(effect\s+size|cohen'?s?\s*d|d\s*=\s*0?\.\d+|pilot)\b/i,
   },
   power_calculation_present: {
     positive:
@@ -173,6 +176,7 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
       /\b(no|without|absent|missing|lack\w*)\b[^.;|]{0,40}\b(power\s+calculation|sample[- ]size\s+calculation)\b/i,
     placeholder:
       /^(prespecify|state|define|specify|establish)\b[^.;|]{0,60}\bpower\s+calculation\b/i,
+    topic: /\b(power\s+calculation|sample[- ]size\s+calculation|statistical\s+power)\b/i,
   },
   replicates_type_distinguished: {
     positive: /\b(biological\s+and\s+technical|technical\s+(vs\.?|versus|and)\s+biological|biological\s+replicates?\b.*\btechnical\s+replicates?|independent\s+biological\s+replicates?|independent\s+specimens?)\b/i,
@@ -229,6 +233,7 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
     contradiction: /\b(no|without|absent|missing)\b[^.;|]{0,25}\bstopping\s+rule\b/i,
     placeholder:
       /^(prespecify|state|define|specify|establish)\b[^.;|]{0,60}\bstopping\s+rule\b/i,
+    topic: /\b(stopping\s+rule|readout\s+timepoint)\b/i,
     allowSafeNegation: /\b(no\s+(?:interim\s+)?peeking|no\s+early\s+stopping)\b/i,
   },
   outlier_criteria_prespecified: {
@@ -237,12 +242,14 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
     contradiction: /\b(no|without|absent|missing)\b[^.;|]{0,25}\boutlier\s+(criteria|rule)\b/i,
     placeholder:
       /^(prespecify|state|define|specify|establish)\b[^.;|]{0,60}\boutlier\s+(criteria|rule)\b/i,
+    topic: /\boutlier\b/i,
   },
   missing_data_rule_stated: {
     positive: /\b(complete[- ]?case|no\s+imputation|multiple\s+imputation|imput\w+|intention[- ]?to[- ]?treat|without\s+outcome[- ]?dependent\s+exclusion|no\s+outcome\s+drops?|qc[- ]?flagged|pre[- ]?analysis\s+qc|listwise|mixed[- ]?effects|sensitivity\s+analysis)\b/i,
     negative: /\b(no\s+missing[- ]data\s+rule|missing[- ]data\s+rule\s+(missing|absent))\b/i,
     placeholder:
       /^(prespecify|state|define|specify|establish)\b[^.;|]{0,60}\bmissing[- ]data\s+rule\b/i,
+    topic: /\bmissing[- ]data\b/i,
     allowSafeNegation: /\b(without\s+outcome[- ]dependent\s+exclusion|no\s+outcome\s+drops?|no\s+imputation)\b/i,
   },
   raw_data_plan_stated: {
@@ -259,10 +266,11 @@ const GATE_EVIDENCE_RULES: Partial<Record<GateId, GateEvidenceRule>> = {
       /^(prespecify|state|define|specify|establish)\b[^.;|]{0,60}\bexclusion\s+log\w*\b/i,
   },
   units_normalized: {
-    positive: /\b(normalized\s+to|reference[- ]?scaled|reference\s+standard|standardized\s+units?|explicit\s+units?|normalized\s+endpoint\s+units?|%\s*transmission|optical\s+density|absorbance|rfu|ct\b|fold[- ]?change)\b/i,
+    positive: /\b(?:measured|reported|recorded|expressed|calibrated|scaled|normalized)\s+(?:in|to)\s+[a-z0-9%°µμ/ -]{2,32}\b|\b(lumens?|lm|lux|lx|candela|watts?|volts?|amperes?|ohms?|hz|khz|mhz|db|nm|mm|cm|mg|ug|µg|ml|ul|µl|mol|mmol|°c|kelvin|seconds?|ms|percent|transmission|optical\s+density|od\d*|absorbance|rfu|ct|fold[- ]?change|normalized\s+to|reference[- ]?scaled|reference\s+standard|standardized\s+units?|explicit\s+units?|normalized\s+(?:endpoint\s+)?units?)\b/i,
     negative: /\b(ambiguous\s+units?|not\s+normaliz\w*)\b/i,
     placeholder:
       /^(prespecify|state|define|specify|establish)\b[^.;|]{0,60}\bnormalized\s+units?\b/i,
+    topic: /\b(units?|measured\s+in|brightness|luminance)\b/i,
   },
   replicate_nesting_respected: {
     positive: /\b(replicate\s+nesting|nested\s+(within|by|replicates?)|hierarchical\s+(structure|model)|mixed[- ]effects?)\b/i,
@@ -377,6 +385,7 @@ export function reconcileAuditGates(
       };
     }
 
+    const topicClause = findMatchingClause(clauses, rule.topic);
     if (gate.passed) {
       return {
         ...gate,
@@ -384,8 +393,9 @@ export function reconcileAuditGates(
         value: Math.min(gate.value, 0.45),
         applicable: true,
         source: "deterministic" as const,
-        evidence:
-          "Not documented in protocol text or parameters (ungrounded model pass rejected)",
+        evidence: topicClause
+          ? `Source passage lacked verified basis: ${topicClause}`
+          : "Not documented in protocol text or parameters (ungrounded model pass rejected)",
       };
     }
 
@@ -394,7 +404,9 @@ export function reconcileAuditGates(
       passed: false,
       applicable: true,
       source: "deterministic" as const,
-      evidence: gate.evidence ?? "Not documented in protocol text or parameters",
+      evidence: topicClause
+        ? `Source passage lacked verified basis: ${topicClause}`
+        : gate.evidence ?? "Not documented in protocol text or parameters",
     };
   });
 

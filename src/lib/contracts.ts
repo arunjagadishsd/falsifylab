@@ -118,6 +118,7 @@ export const auditRequestSchema = z.strictObject({
   presetId: experimentIdSchema,
   params: simulationParamsSchema,
   protocolSteps: protocolStepsSchema,
+  nonBiological: z.boolean().optional(),
 });
 export type AuditRequest = z.infer<typeof auditRequestSchema>;
 export const hardenRequestSchema = auditRequestSchema.extend({

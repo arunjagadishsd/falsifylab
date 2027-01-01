@@ -34,6 +34,7 @@ import {
   formatModelRole,
   formatPercent,
   formatSignedPercent,
+  monteCarloInterval,
 } from "./workbench-format";
 
 type Tone = "ok" | "bad" | "idle" | "pending";
@@ -164,6 +165,14 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
   const powerTone: Tone = after === null ? "pending" : resolved?.powerMet ? "ok" : "bad";
   const type1Tone: Tone = after === null ? "pending" : resolved?.type1Met ? "ok" : "bad";
   const turnType1Ceiling = effectiveType1Ceiling((after ?? before).params.alphaThreshold);
+  const powerCi = after ? monteCarloInterval(after.power, after.trials) : null;
+  const type1Ci = after ? monteCarloInterval(after.type1Error, after.trials) : null;
+  const powerBorderline = Boolean(
+    after && resolved?.powerMet && powerCi && powerCi[0] < HARDENING_TARGETS.power,
+  );
+  const type1Borderline = Boolean(
+    after && resolved?.type1Met && type1Ci && type1Ci[1] > turnType1Ceiling,
+  );
   const integrityMissing = after !== null && after.integrity === null;
   const integrityTone: Tone =
     after === null ? "pending" : integrityMissing ? "idle" : resolved?.integrityMet ? "ok" : "bad";
@@ -190,7 +199,13 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
         <span className="turn-metric-foot">
           <span>{after ? signedOrDash(after.power, before.power, 1) : "±— pp"}</span>
           <span className="turn-verdict">
-            {after === null ? "Awaiting re-simulation" : resolved?.powerMet ? "Meets ≥ 80%" : "Below 80%"}
+            {after === null
+              ? "Awaiting re-simulation"
+              : resolved?.powerMet
+                ? powerBorderline
+                  ? "Meets ≥ 80% (borderline CI)"
+                  : "Meets ≥ 80%"
+                : "Below 80%"}
           </span>
         </span>
       </div>
@@ -210,7 +225,9 @@ function TurnMetrics({ turn }: { turn: HardeningTurnView }) {
             {after === null
               ? "Awaiting re-simulation"
               : resolved?.type1Met
-                ? `Within ≤ ${formatPercent(turnType1Ceiling, 2)}`
+                ? type1Borderline
+                  ? `Within ≤ ${formatPercent(turnType1Ceiling, 2)} (borderline CI)`
+                  : `Within ≤ ${formatPercent(turnType1Ceiling, 2)}`
                 : `Exceeds ${formatPercent(turnType1Ceiling, 2)}`}
           </span>
         </span>

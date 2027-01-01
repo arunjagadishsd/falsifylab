@@ -3,6 +3,7 @@ import type {
   SimulationParams, SimulationResult, Telemetry,
 } from "./contracts";
 import { stages } from "./contracts";
+import { isNonBiologicalProtocol } from "./gemini/reconcile-gates";
 import { validateCrossStepConsistency } from "./protocol-consistency";
 
 export const hardeningThresholds = { power: 0.8, maxType1Error: 0.05, integrity: 0.9, maxTurns: 3 } as const;
@@ -87,8 +88,11 @@ export async function runHardening(
   options?: { maxReplicatesPerGroup?: number },
 ): Promise<HardeningHistory> {
   const maxN = Math.min(96, Math.max(2, Math.round(options?.maxReplicatesPerGroup ?? 96)));
+  const lockedNonBiological = isNonBiologicalProtocol(baseline.request);
   const turns: ProtocolTurn[] = [];
-  let request = baseline.request;
+  let request: AuditRequest = lockedNonBiological
+    ? { ...baseline.request, nonBiological: true }
+    : baseline.request;
   let result = baseline.result;
   let audit = baseline.audit;
   let previous: Telemetry | null = null;
@@ -128,7 +132,7 @@ export async function runHardening(
               excludeEdgeWells: true,
             };
             const probe = await dependencies.plan({ ...request, params: probeParams }, signal);
-            if (probe.power >= 0.82 && probe.type1Error <= ceiling) {
+            if (probe.power >= 0.83 && probe.type1Error <= ceiling) {
               bestN = mid;
               bestPlan = probe;
               high = mid - 1;
@@ -162,13 +166,21 @@ export async function runHardening(
       const proposed = repair.data.simulationSpec;
       const original = baseline.request.params;
       const statisticalTargetsMet = meetsStatisticalThresholds(result, request.params);
-      const effectiveUnclamped = statisticalTargetsMet ? request.params : {
-        ...proposed,
-        assumedEffectSize: original.assumedEffectSize,
-        edgeEffectDriftPct: original.edgeEffectDriftPct,
-        pipettingVariancePct: original.pipettingVariancePct,
-        alphaThreshold: Math.min(proposed.alphaThreshold, original.alphaThreshold),
-      };
+      const effectiveUnclamped = statisticalTargetsMet
+        ? {
+            ...request.params,
+            randomizedLayout: request.params.randomizedLayout || proposed.randomizedLayout,
+            blockedByBatch: request.params.blockedByBatch || proposed.blockedByBatch,
+            excludeEdgeWells: request.params.excludeEdgeWells || proposed.excludeEdgeWells,
+            multipleTestingCorrection: proposed.multipleTestingCorrection,
+          }
+        : {
+            ...proposed,
+            assumedEffectSize: original.assumedEffectSize,
+            edgeEffectDriftPct: original.edgeEffectDriftPct,
+            pipettingVariancePct: original.pipettingVariancePct,
+            alphaThreshold: Math.min(proposed.alphaThreshold, original.alphaThreshold),
+          };
       const effective = {
         ...effectiveUnclamped,
         replicatesPerGroup: Math.min(effectiveUnclamped.replicatesPerGroup, maxN),
@@ -202,12 +214,18 @@ export async function runHardening(
         return { ...step, originalText, action } as const;
       });
       const proposal = { ...repair.data, simulationSpec: effective, protocolSteps };
-      const candidate = { presetId: request.presetId, params: effective, protocolSteps: proposal.protocolSteps };
+      const candidate: AuditRequest = {
+        presetId: request.presetId,
+        params: effective,
+        protocolSteps: proposal.protocolSteps,
+        ...(lockedNonBiological ? { nonBiological: true } : {}),
+      };
       const signature = designSignature(candidate);
       const existing = measured.get(signature);
       previous = repair.telemetry;
       if (existing?.audit) {
-        repairFeedback = "This proposal repeated a measured design. Preserve passing safeguards and make concrete text changes for the unresolved gate IDs.";
+        const unresolvedList = failingGateIds.length > 0 ? ` Unresolved applicable gates: ${failingGateIds.join(", ")}.` : "";
+        repairFeedback = `This proposal repeated a measured design.${unresolvedList} Preserve passing safeguards and make concrete text changes for the unresolved gate IDs.`.slice(0, 600);
         const turn: ProtocolTurn = {
           number, proposal, request: candidate, result: existing.result, audit: existing.audit,
           telemetry: repair.telemetry, auditTelemetry: null, notes: [...notes, repairFeedback],

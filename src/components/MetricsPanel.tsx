@@ -70,6 +70,18 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
     simulation === null ? "idle" : simulation.power >= HARDENING_TARGETS.power ? "ok" : "bad";
   const type1Tone =
     simulation === null ? "idle" : simulation.type1Error <= type1Ceiling ? "ok" : "bad";
+  const powerBorderline = Boolean(
+    simulation &&
+      powerInterval &&
+      simulation.power >= HARDENING_TARGETS.power &&
+      powerInterval[0] < HARDENING_TARGETS.power,
+  );
+  const type1Borderline = Boolean(
+    simulation &&
+      type1Interval &&
+      simulation.type1Error <= type1Ceiling &&
+      type1Interval[1] > type1Ceiling,
+  );
 
   return (
     <section className="metrics-section" aria-label="Live Monte Carlo metrics" aria-busy={loading}>
@@ -89,7 +101,11 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
             </span>
             {simulation ? (
               <span className={`metric-verdict verdict-${powerTone}`}>
-                {powerTone === "ok" ? "On target" : "Below target"}
+                {powerTone === "ok"
+                  ? powerBorderline
+                    ? "Borderline (CI crosses 80%)"
+                    : "On target"
+                  : "Below target"}
               </span>
             ) : (
               <span className="metric-verdict verdict-idle">
@@ -148,7 +164,11 @@ export default function MetricsPanel({ model }: { model: WorkbenchModel }) {
             </span>
             {simulation ? (
               <span className={`metric-verdict verdict-${type1Tone}`}>
-                {type1Tone === "ok" ? "Within ceiling" : "Exceeds ceiling"}
+                {type1Tone === "ok"
+                  ? type1Borderline
+                    ? "Borderline (CI crosses ceiling)"
+                    : "Within ceiling"
+                  : "Exceeds ceiling"}
               </span>
             ) : (
               <span className="metric-verdict verdict-idle">

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { makeCertificate } from "./certificate";
-import { gateIds, type AuditRequest, type AuditResult, type HardenRequest, type ProtocolEnvelope } from "./contracts";
+import { gateIds, type AuditEnvelope, type AuditRequest, type AuditResult, type HardenRequest, type ProtocolEnvelope } from "./contracts";
 import { simulate } from "./monte-carlo";
 import { presets } from "./presets";
 import {
@@ -332,7 +332,7 @@ it("rejects proposals with cross-step sample-size contradictions and feeds them 
         residualRisks: [],
       },
     });
-  const audit = vi.fn(async () => ({ ok: true as const, data: auditOf(true), telemetry }));
+  const audit = vi.fn<(input: AuditRequest) => Promise<AuditEnvelope>>(async () => ({ ok: true as const, data: auditOf(true), telemetry }));
   const run = await runHardening(
     baseline,
     { propose, audit, simulate: async (input) => simulate(input.presetId, input.params) },
@@ -399,4 +399,73 @@ it("caps replicatesPerGroup at maxReplicatesPerGroup and reports infeasible at t
   expect(run.status).toBe("infeasible");
   expect(run.turns[0].request.params.replicatesPerGroup).toBe(24);
   expect(run.message).toContain("n=24");
+});
+
+it("locks nonBiological across turns and syncs hygiene toggles when statistical targets are already met", async () => {
+  const ledParams = {
+    ...preset.params,
+    replicatesPerGroup: 48,
+    assumedEffectSize: 0.8,
+    edgeEffectDriftPct: 0,
+    pipettingVariancePct: 0,
+    alphaThreshold: 0.04,
+    randomizedLayout: true,
+    blockedByBatch: true,
+    excludeEdgeWells: false,
+    multipleTestingCorrection: "none" as const,
+  };
+  const ledRequest: AuditRequest = {
+    presetId: "custom",
+    params: ledParams,
+    protocolSteps: [
+      {
+        stepId: "led-1",
+        stage: "layout",
+        action: "keep",
+        hardenedText: "Compare two LED brands with 48 independent units per group. Randomized and blocked.",
+        mitigatesGateIds: [],
+      },
+    ],
+  };
+  const ledBaseline = {
+    request: ledRequest,
+    result: simulate("custom", ledParams),
+    audit: auditOf(false),
+  };
+  const propose = vi.fn<(input: HardenRequest) => Promise<ProtocolEnvelope>>(async () => ({
+    ok: true,
+    telemetry,
+    data: {
+      summary: "Sync BH-FDR and edge exclusion",
+      turnRationale: "Align config with hygiene prose",
+      simulationSpec: {
+        ...ledParams,
+        excludeEdgeWells: true,
+        multipleTestingCorrection: "bh-fdr",
+      },
+      protocolSteps: [
+        {
+          stepId: "led-1",
+          stage: "layout",
+          action: "modify",
+          hardenedText: "Compare two LED brands with 48 independent units per group. Exclude plate edge wells. Apply BH-FDR.",
+          mitigatesGateIds: [],
+        },
+      ],
+      residualRisks: [],
+    },
+  }));
+  const audit = vi.fn<(input: AuditRequest) => Promise<AuditEnvelope>>(async () => ({ ok: true as const, data: auditOf(true), telemetry }));
+  const run = await runHardening(
+    ledBaseline,
+    { propose, audit, simulate: async (input) => simulate(input.presetId, input.params) },
+    new AbortController().signal,
+    () => {},
+  );
+
+  expect(run.status).toBe("verified");
+  expect(run.turns[0].request.nonBiological).toBe(true);
+  expect(run.turns[0].request.params.excludeEdgeWells).toBe(true);
+  expect(run.turns[0].request.params.multipleTestingCorrection).toBe("bh-fdr");
+  expect(audit.mock.calls[0][0].nonBiological).toBe(true);
 });

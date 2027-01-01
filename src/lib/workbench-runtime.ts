@@ -7,6 +7,7 @@ import {
   type AuditEnvelope, type AuditRequest, type AuditResult, type Preset, type PresetId, type SimulationParams, type SimulationResult, type Telemetry,
 } from "./contracts";
 import { presets } from "./presets";
+import { isNonBiologicalProtocol } from "./gemini/reconcile-gates";
 import {
   runHardening,
   workbenchError,
@@ -213,10 +214,19 @@ export function useWorkbenchRuntime() {
         return;
       }
       const compiled = response.data;
+      const nonBiological = isNonBiologicalProtocol({
+        presetId: "custom",
+        protocolSteps: compiled.protocolSteps,
+      });
       clearOutput();
       setCompileLastRunAt(Date.now());
       setDesign({
-        request: { presetId: "custom", params: compiled.simulationSpec, protocolSteps: compiled.protocolSteps },
+        request: {
+          presetId: "custom",
+          params: compiled.simulationSpec,
+          protocolSteps: compiled.protocolSteps,
+          ...(nonBiological ? { nonBiological: true } : {}),
+        },
         title: "Custom Methods",
         description: compiled.summary,
         flaws: compiled.residualRisks,
