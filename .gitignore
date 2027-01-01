@@ -1,0 +1,12 @@
+.env*
+!.env.example
+node_modules/
+.next/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+next-env.d.ts
+__pycache__/
+orchestration/logs/
+orchestration/state.json
