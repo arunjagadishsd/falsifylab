@@ -109,7 +109,9 @@ node --env-file=.env.example node_modules/next/dist/bin/next start --hostname 12
 
 In the load-test terminal, set `$env:FALSIFYLAB_URL = 'http://127.0.0.1:3002'` and run `npm run test:load`.
 
-## Vercel deployment when authorized
+## Optional Vercel deployment
+
+The live deployment runs on Cloudflare Workers (`vinext`) at https://falsifylab.arunjagadishsd-843.workers.dev. Vercel is supported as an optional alternative deployment target:
 
 1. Import the repository into a Vercel project using the Next.js preset and Node.js 26.x.
 2. Add the private `GEMINI_API_KEY` under Environment Variables for the intended deployment environments.
@@ -122,10 +124,10 @@ See [Vercel deployment commands](https://vercel.com/docs/projects/deploy-from-cl
 
 See the verification report for the original and optimized live hardening runs, the gate-by-gate diagnosis, and the current regression results.
 
-The live production preset-cache run coalesced 20 first requests into one Decision 2 call. Hosted deployment, distributed cache performance, and live throughput for unique concurrent reasoning requests remain pending.
+The live production preset-cache run coalesced 20 first requests into one Decision 2 call. The workbench is live on Cloudflare Workers (`vinext`) at https://falsifylab.arunjagadishsd-843.workers.dev; distributed cache performance and live throughput for unique concurrent reasoning requests remain unmeasured (the in-memory LRU cache is single-instance/process-local).
 
 ## Dependencies
 
-FalsifyLab's application code is original. Next.js (MIT), React (MIT), TypeScript (Apache-2.0), Tailwind CSS (MIT), Lucide (ISC), Zod (MIT), and the Google GenAI SDK (Apache-2.0) supply the application framework, UI primitives, schemas, and API transport. ESLint (MIT), Vitest (MIT), and Playwright (Apache-2.0) support verification. See `package-lock.json` for exact versions and transitive packages. Gemini is a hosted third-party API. Vercel is the intended hosting platform.
+FalsifyLab's application code is original. Next.js (MIT), React (MIT), TypeScript (Apache-2.0), Tailwind CSS (MIT), Lucide (ISC), Zod (MIT), and the Google GenAI SDK (Apache-2.0) supply the application framework, UI primitives, schemas, and API transport. ESLint (MIT), Vitest (MIT), and Playwright (Apache-2.0) support verification. See `package-lock.json` for exact versions and transitive packages. Gemini is a hosted third-party API. The live deployment runs on Cloudflare Workers (via `vinext`); Vercel is supported as an optional alternative target.
 
 See [Acceptance verification](VERIFICATION.md) for check results.

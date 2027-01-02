@@ -30,7 +30,7 @@ export default function ProtocolCard({ model }: { model: WorkbenchModel }) {
           <div className="flaw-head">
             <span className="eyebrow eyebrow-coral">
               <TriangleAlert size={12} strokeWidth={2} aria-hidden="true" />
-              Planted failure modes
+              {mode === "custom" ? "Residual risks & assumptions" : "Planted failure modes"}
             </span>
             <span className="flaw-count">{experiment.flaws.length}</span>
           </div>

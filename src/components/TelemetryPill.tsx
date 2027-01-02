@@ -79,14 +79,12 @@ const SERVICE_LABELS: Record<WorkbenchModel["serviceStatus"]["state"], string> =
 export default function TelemetryPill({ model }: { model: WorkbenchModel }) {
   const { telemetry, serviceStatus, actions } = model;
   const latest = telemetry.audit ?? telemetry.harden ?? telemetry.compile;
-  const latestLabel = latest
-    ? [
-        latest.modelId,
-        `${latest.latencyMs} ms`,
-        CACHE_LABELS[latest.cacheStatus] ?? latest.cacheStatus,
-        `out ${latest.outputTokens ?? "—"}`,
-      ].join(" · ")
+  const latestCore = latest
+    ? `${latest.modelId} · ${latest.latencyMs} ms`
     : "no call observed";
+  const latestExtra = latest
+    ? ` · ${CACHE_LABELS[latest.cacheStatus] ?? latest.cacheStatus} · out ${latest.outputTokens ?? "—"}`
+    : "";
 
   const tone =
     serviceStatus.state === "unconfigured" ||
@@ -103,7 +101,10 @@ export default function TelemetryPill({ model }: { model: WorkbenchModel }) {
         <span className={`signal-dot signal-${tone}`} aria-hidden="true" />
         <Cpu size={13} strokeWidth={1.8} aria-hidden="true" />
         <span className="telemetry-summary-label">Telemetry</span>
-        <span className="telemetry-summary-value">{latestLabel}</span>
+        <span className="telemetry-summary-value">
+          {latestCore}
+          {latestExtra ? <span className="telemetry-summary-extra">{latestExtra}</span> : null}
+        </span>
       </summary>
       <div className="telemetry-panel" role="region" aria-label="Telemetry details">
         <div className="telemetry-panel-head">

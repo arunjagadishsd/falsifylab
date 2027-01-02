@@ -16,7 +16,7 @@
 | 10 | Structured validation and retry | Verified | Strict Zod, invalid JSON and malformed shape cases, and precisely one corrective retry exercised with mocked SDK responses. Live structured calls completed with the simplified provider schema. |
 | 11 | Quota and failure handling | Verified | Mocked 429/503 retries and tier order, prompt caps, malformed results, and graceful exhaustion. Real load confirmed in-flight sharing and warm cache hits. Chromium ran the simulator without a key. |
 | 12 | Security and honest telemetry | Verified | Server-only marker, private env ignore rules, exact key scan of tracked files plus built server and browser artifacts, browser-bound continuation tests, and zero-output-token versus missing telemetry checks. |
-| 13 | Unit and integration tests | Verified | 64 Vitest tests across six files. SDK doubles are confined to tests. |
+| 13 | Unit and integration tests | Verified | 88 Vitest tests across 8 files. SDK doubles are confined to tests. |
 | 14 | Playwright E2E | Verified | Four production-bundle Chromium tests passed. Browser checks detected zero uncaught page or console errors. |
 | 15 | Twenty concurrent judge sessions | Verified | Production load passed in both live preset-cache and unconfigured modes, with zero HTTP 429 or 500 responses. |
 | 16 | Production checks | Verified | `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`, and `npm run test:load` passed. |
@@ -158,10 +158,20 @@ All three turns re-simulated with 10,000 trials and seed 916706050. Turn 1 was r
 
 Targets met in this live run: all three modeled thresholds (Power 89.87% >= 80%, Type-I error 4.43% <= 5%, Integrity 32/35 >= 32/35), median hardening latency 9.74 s < 20 s, clean lint/Vitest/build/Playwright checks, and zero browser errors. This is a single live probe (`n = 1`) against one preset (cell-viability); three gates still fail, the result sits exactly at the 32/35 integrity floor, hardening still uses all three turns, and concurrent live reasoning workloads and the other two presets were not benchmarked in this run. The build is suitable for a judged demo with these limits, but it is not ready for unrestricted public deployment as a validated preclinical tool until repeated live runs reliably exceed the integrity and power thresholds across presets and concurrent reasoning traffic.
 
+## Live Cloudflare Workers smoke audit
+
+A read-only headless Playwright Chromium audit (`1440×900` desktop + `390×844` mobile) verified the live deployment at `https://falsifylab.arunjagadishsd-843.workers.dev` with `0` console errors, `0` uncaught page errors, and `0` HTTP 4xx/5xx responses.
+
+- **Health & cold load:** `GET /api/health` returned `200 {"configured":true}` with no secret exposure; the workbench opened with zero login or paywall.
+- **Presets, controls & DAG:** All 3 presets (*Cell viability*, *PCR amplification*, *Yeast growth curve*), stress sliders/toggles, 8×12 plate heatmap updates, and click + keyboard (`Enter`/`Space`) Causal DAG navigation updated linked protocol steps and gates.
+- **Decisions API:** `POST /api/audit-integrity` returned `200` with `modelId: "gemini-decision-2"`, `outputTokens: 0`, and `144–212 ms` uncached (`0 ms` cache hit).
+- **Custom Methods → Auto-Harden:** Compiled realistic unblinded two-group Methods prose (`n=6`, `d=0.85`, drift `15%`, pipetting `12%`, `gemini-4-hydrogen`, `7,735 ms`, `1,128` output tokens). Baseline: Power `10.88%`, Type-I `25.89%`, Integrity `4/35 (11.43%)`. Turn 1 of 3 (`gemini-4-hydrogen`, `14,104 ms`, `1,696` output / `2,152` thought tokens; `gemini-decision-2` re-audit `150 ms`, `0` output tokens) converged to `verified` (`modeled-thresholds-met`): Power `83.70%`, Type-I `4.70%` (borderline 95% CI `4.30–5.13%`), Integrity `33/35 (94.29%)`, `n=42/group`, 2 plates.
+- **Exports & responsive:** JSON certificate (`falsifylab-custom-hardened-certificate.json`, `106,685` bytes, `consistencyIssues: []`), print comparison view, and `390×844` mobile layout (`scrollWidth: 390`, `0 px` horizontal overflow) all passed.
+
 ## Known boundaries
 
 - A certificate records scenario-specific estimates and methodological AI judgments. Real experimental validity requires empirical evidence.
 - The simulator covers one two-group endpoint. Preset issues such as survivorship and replicate nesting are addressed by the protocol audit. The heatmap shows the first physical plate.
 - Cache and continuation bindings are process-local. A different server instance starts with full contextual input. Hosted Gemma runs statelessly.
 - Browser QA includes desktop Chromium and a narrow viewport. ARTEMIS diagnostics found no Android device or installed emulator.
-- Deployment and hosted smoke checks are pending authorization.
+- Live deployment runs on Cloudflare Workers (`vinext`) at https://falsifylab.arunjagadishsd-843.workers.dev. Distributed cache performance and unique concurrent reasoning throughput remain unmeasured.
